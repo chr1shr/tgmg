@@ -64,6 +64,11 @@ class tgmg_base {
         const bool x_prd;
         /** The periodicity in the y direction. */
         const bool y_prd;
+        /** The Gauss--Seidel mode used on this level: below 2 for the
+         * red-black ordering by rows, 2 or above for strips coordinated by
+         * OpenMP locks. Set from the setup class on the top level, and
+         * passed down to every coarser level. */
+        const char gs_mode;
         /** The reciprocal of the total number of gridpoints, used in error
          * calculations. */
         const double mn_inv;
@@ -108,9 +113,9 @@ class tgmg_base {
         inline void lock(int t) {}
         inline void unlock(int t) {}
 #endif
-        tgmg_base(S &q_,const int m_,const int n_,const bool x_prd_,const bool y_prd_,V* b_,V* z_)
+        tgmg_base(S &q_,const int m_,const int n_,const bool x_prd_,const bool y_prd_,const char gs_mode_,V* b_,V* z_)
             : m(m_), n(n_), mn(m*n), sm((m_+(x_prd_?1:2))>>1),
-            sn((n_+(y_prd_?1:2))>>1), x_prd(x_prd_), y_prd(y_prd_), mn_inv(1./mn),
+            sn((n_+(y_prd_?1:2))>>1), x_prd(x_prd_), y_prd(y_prd_), gs_mode(gs_mode_), mn_inv(1./mn),
             b(b_), z(z_), q(q_) {
 #ifdef _OPENMP
 
@@ -129,9 +134,9 @@ class tgmg_base {
             // array has to hold both: allocating only num_l of them left
             // every index the reverse sweep touches past the end of the
             // array and never passed to omp_init_lock.
-            num_l=q.gs_mode<2?(y_prd&&(n&1)?1:0)
+            num_l=gs_mode<2?(y_prd&&(n&1)?1:0)
                              :(y_prd?nthr_max:nthr_max-1);
-            num_l_alloc=q.gs_mode<2?num_l:num_l+nthr_max;
+            num_l_alloc=gs_mode<2?num_l:num_l+nthr_max;
             if(num_l_alloc>0) {
                 ol=new omp_lock_t[num_l_alloc];
                 for(int k=0;k<num_l_alloc;k++) {
@@ -247,11 +252,10 @@ class tgmg_level : public tgmg_base<tgmg_level<V,M>,V,M> {
         const int um;
         /** The number of vertical grid points of the parent grid. */
         const int un;
-        /** The mode to use for the Gauss-Seidel smoothing. (0=default) */
-        const char gs_mode;
-        tgmg_level(int m_,int n_,bool x_prd_,bool y_prd_,V* y_,int um_,int un_)
-            : tgmg_base<tgmg_level<V,M>,V,M>(*this,m_,n_,x_prd_,y_prd_,new V[m_*n_],new V[m_*n_]),
-            s(new M[10*m_*n_]), y(y_), um(um_), un(un_), gs_mode(q.gs_mode) {}
+        using tgmg_base<tgmg_level<V,M>,V,M>::gs_mode;
+        tgmg_level(int m_,int n_,bool x_prd_,bool y_prd_,char gs_mode_,V* y_,int um_,int un_)
+            : tgmg_base<tgmg_level<V,M>,V,M>(*this,m_,n_,x_prd_,y_prd_,gs_mode_,new V[m_*n_],new V[m_*n_]),
+            s(new M[10*m_*n_]), y(y_), um(um_), un(un_) {}
         /** The class destructor clears the dynamically allocated
          * arrays for the solution, source terms, and matrix entries on
          * this level. */

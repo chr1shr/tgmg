@@ -8,7 +8,7 @@
  * \param[in] b_ a pointer to the source array.
  * \param[in] z_ a pointer to the solution array. */
 template<class S,class V,class M>
-tgmg<S,V,M>::tgmg(S &q_,V* b_,V* z_) : tgmg_base<S,V,M>(q_,q_.m,q_.n,q_.x_prd,q_.y_prd,b_,z_), ml(0),
+tgmg<S,V,M>::tgmg(S &q_,V* b_,V* z_) : tgmg_base<S,V,M>(q_,q_.m,q_.n,q_.x_prd,q_.y_prd,q_.gs_mode,b_,z_), ml(0),
     verbose(1), conv_rate(std::numeric_limits<double>::max()), next_tune_time(-1.) {
     int am=sm,an=sn,um=m,un=n;
     V* y=z_;
@@ -19,7 +19,7 @@ tgmg<S,V,M>::tgmg(S &q_,V* b_,V* z_) : tgmg_base<S,V,M>(q_,q_.m,q_.n,q_.x_prd,q_
             fputs("Maximum levels exceeded\n",stderr);
             exit(TGMGPP_ERROR);
         }
-        mg[ml]=new tgmg_level<V,M>(am,an,x_prd,y_prd,y,um,un);
+        mg[ml]=new tgmg_level<V,M>(am,an,x_prd,y_prd,this->gs_mode,y,um,un);
         um=am;am=mg[ml]->sm;
         un=an;an=mg[ml]->sn;
         (ml==0?c:mg[ml-1]->c)=mg[ml]->b;
@@ -85,7 +85,7 @@ void tgmg_base<S,V,M>::jacobi() {
 /** Carries out a Gauss-Seidel sweep, assuming that the solution was zero beforehand. */
 template<class S,class V,class M>
 void tgmg_base<S,V,M>::gauss_seidel_from_zero() {
-    if(q.gs_mode<2) {
+    if(gs_mode<2) {
 #pragma omp parallel num_threads(nthr_smooth)
        {
 #pragma omp for
@@ -128,7 +128,7 @@ template<class S,class V,class M>
 void tgmg_base<S,V,M>::gauss_seidel() {
 #pragma omp parallel num_threads(nthr_smooth)
     {
-        if(q.gs_mode<2) {
+        if(gs_mode<2) {
 #pragma omp for
             for(int j=m;j<mn;j+=2*m) {
                 for(int i=0,ij=j;i<m;i++,ij++) z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));
@@ -169,7 +169,7 @@ template<class S,class V,class M>
 void tgmg_base<S,V,M>::gauss_seidel_reverse() {
 #pragma omp parallel num_threads(nthr_smooth)
     {
-        if(q.gs_mode<2) {
+        if(gs_mode<2) {
             if(y_prd&&(n&1)) {
 #pragma omp for
                 for(int j=mn-1;j>=0;j-=2*m) {
