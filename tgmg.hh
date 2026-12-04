@@ -303,6 +303,7 @@ class tgmg : public tgmg_base<S,V,M> {
         using tgmg_base<S,V,M>::y_prd;
         using tgmg_base<S,V,M>::q;
         using tgmg_base<S,V,M>::z;
+        using tgmg_base<S,V,M>::b;
         using tgmg_base<S,V,M>::c;
         using tgmg_base<S,V,M>::t;
         using tgmg_base<S,V,M>::l2_error;

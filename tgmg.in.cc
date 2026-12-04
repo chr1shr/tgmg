@@ -407,23 +407,37 @@ void tgmg<S,V,M>::fmg_pre(int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric
 template<class S,class V,class M>
 void tgmg<S,V,M>::tune_threads(double res_factor) {
     V* temp_z=new V[mn];
+    V* temp_b=new V[mn];
     int nthr[4];
     for(int type=0;type<4;type++) nthr[type]=1;
 
     for(int l=ml-1;l>=-1;l--) {
 
-        // Move the solution to temporary space
+        // Move the solution and the source term to temporary space
         V* cur_z=l==-1?z:mg[l]->z;
+        V* cur_b=l==-1?b:mg[l]->b;
         size_t size_z=(l==-1?mn:mg[l]->mn)*sizeof(V);
         memcpy(temp_z,cur_z,size_z);
+        memcpy(temp_b,cur_b,size_z);
+
+        // The trial sweeps read both of these arrays, and tuning normally
+        // happens during setup, before either has ever been written: on the
+        // coarse levels they hold whatever the allocator handed over.
+        // Timing on indeterminate values is not meaningful, since denormals
+        // and NaNs are slow for reasons that have nothing to do with the
+        // thread count being tested, so clear them first.
+        memset(cur_z,0,size_z);
+        memset(cur_b,0,size_z);
 
         // Tune all four operations that use this solution array
         for(int type=0;type<(l==ml-1?2:4);type++)
             thread_speed_test(l,type,nthr[type],res_factor);
 
-        // Put back the solution
+        // Put back the solution and the source term
         memcpy(cur_z,temp_z,size_z);
+        memcpy(cur_b,temp_b,size_z);
     }
+    delete [] temp_b;
     delete [] temp_z;
 }
 
