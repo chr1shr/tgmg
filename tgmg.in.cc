@@ -202,29 +202,30 @@ void tgmg_base<S,V,M>::gauss_seidel_reverse() {
     }
 }
 
-/** Carries out a successive over-relation (SOR) sweep.
+/** Carries out a successive over-relation (SOR) sweep, using the red-black
+ * ordering by rows: the even rows, then the odd rows.
  * \param[in] omega the factor by which to relax by, usually between 0 and 2.
  */
 template<class S,class V,class M>
 void tgmg_base<S,V,M>::sor(double omega) {
+
+    // With periodicity in y and an odd number of rows, the first and last
+    // rows are both even and are neighbors across the periodic boundary, so
+    // the last row is done on its own once the other even rows are complete
+    const int je=y_prd&&(n&1)?mn-m:mn;
 #pragma omp parallel num_threads(nthr_smooth)
     {
 #pragma omp for
-        for(int j=0;j<mn;j+=2*m) {
+        for(int j=0;j<je;j+=2*m) {
             for(int i=0,ij=j;i<m;i++,ij++) z[ij]+=omega*(q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij))-z[ij]);
         }
-        if(y_prd&&(n&1)) {
+        if(je<mn) {
+#pragma omp single
+            for(int i=0,ij=je;i<m;i++,ij++) z[ij]+=omega*(q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij))-z[ij]);
+        }
 #pragma omp for
-            for(int j=0;j<mn;j+=2*m) {
-                if(j==mn-m) lock(0);
-                for(int i=0,ij=j;i<m;i++,ij++) z[ij]+=omega*(q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij))-z[ij]);
-                if(j==0) unlock(0);
-            }
-        } else {
-#pragma omp for
-            for(int j=m;j<mn;j+=2*m) {
-                for(int i=0,ij=j;i<m;i++,ij++) z[ij]+=omega*(q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij))-z[ij]);
-            }
+        for(int j=m;j<mn;j+=2*m) {
+            for(int i=0,ij=j;i<m;i++,ij++) z[ij]+=omega*(q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij))-z[ij]);
         }
     }
 }
