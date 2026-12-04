@@ -86,8 +86,22 @@ void tgmg_base<S,V,M>::jacobi() {
 template<class S,class V,class M>
 void tgmg_base<S,V,M>::gauss_seidel_from_zero() {
     if(gs_mode<2) {
+
+        // With periodicity in y and an odd number of rows, the first and last
+        // rows are both even and are neighbors across the periodic boundary,
+        // so the last row is done on its own once the others are complete
+        const bool wrap=y_prd&&(n&1);
+        const int je=wrap?mn-m:mn;
 #pragma omp parallel num_threads(nthr_smooth)
        {
+
+            // The first row's periodic neighbor below is the last row, which
+            // must be zero when the first row is computed. No odd row reads
+            // it, so it can be cleared alongside the odd rows.
+            if(wrap) {
+#pragma omp single nowait
+                for(V* zp=z+mn-m;zp<z+mn;zp++) *zp=V(0.);
+            }
 #pragma omp for
             for(int j=m;j<mn;j+=2*m) {
                 z[j]=q.inv_cc(0,j,b[j]);
@@ -95,22 +109,17 @@ void tgmg_base<S,V,M>::gauss_seidel_from_zero() {
                 for(int i=1;i<m-1;i++,ij++) z[ij]=q.inv_cc(i,ij,b[ij]-q.a_cl(i,ij)*z[ij-1]);
                 z[ij]=q.inv_cc(m-1,ij,(x_prd?b[ij]-q.a_cr(m-1,ij)*z[ij-m+1]:b[ij])-q.a_cl(m-1,ij)*z[ij-1]);
             }
-            if(y_prd&&(n&1)) {
 #pragma omp for
-                for(int j=0;j<mn;j+=2*m) {
-                    int ij=j;
-                    if(j==0) {
-                        for(V* zp=z+mn-m;zp<z+mn;zp++) *zp=V(0.);
-                    } else if(j==mn-m) lock(0);
-                    if(x_prd) z[ij+m-1]=V(0.);
-                    for(int i=0;i<m-1;i++,ij++) {z[ij+1]=0.;z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));}
-                    z[ij]=q.inv_cc(m-1,ij,b[ij]-q.mul_a(m-1,ij));
-                    if(j==0) unlock(0);
-                }
-            } else {
-#pragma omp for
-                for(int j=0;j<mn;j+=2*m) {
-                    int ij=j;
+            for(int j=0;j<je;j+=2*m) {
+                int ij=j;
+                if(x_prd) z[ij+m-1]=V(0.);
+                for(int i=0;i<m-1;i++,ij++) {z[ij+1]=0.;z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));}
+                z[ij]=q.inv_cc(m-1,ij,b[ij]-q.mul_a(m-1,ij));
+            }
+            if(wrap) {
+#pragma omp single
+                {
+                    int ij=je;
                     if(x_prd) z[ij+m-1]=V(0.);
                     for(int i=0;i<m-1;i++,ij++) {z[ij+1]=0.;z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));}
                     z[ij]=q.inv_cc(m-1,ij,b[ij]-q.mul_a(m-1,ij));
@@ -126,39 +135,59 @@ void tgmg_base<S,V,M>::gauss_seidel_from_zero() {
 /** Carries out a Gauss-Seidel sweep. */
 template<class S,class V,class M>
 void tgmg_base<S,V,M>::gauss_seidel() {
+    if(gs_mode<2) {
+
+        // Red-black ordering by rows: the odd rows, then the even rows. With
+        // periodicity in y and an odd number of rows, the first and last rows
+        // are both even and are neighbors across the periodic boundary, so the
+        // last row is done on its own once the others are complete.
+        const int je=y_prd&&(n&1)?mn-m:mn;
 #pragma omp parallel num_threads(nthr_smooth)
-    {
-        if(gs_mode<2) {
+        {
 #pragma omp for
             for(int j=m;j<mn;j+=2*m) {
                 for(int i=0,ij=j;i<m;i++,ij++) z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));
             }
-            if(y_prd&&(n&1)) {
 #pragma omp for
-                for(int j=0;j<mn;j+=2*m) {
-                    if(j==mn-m) lock(0);
-                    for(int i=0,ij=j;i<m;i++,ij++) z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));
-                    if(j==0) unlock(0);
-                }
-            } else {
-#pragma omp for
-                for(int j=0;j<mn;j+=2*m) {
-                    for(int i=0,ij=j;i<m;i++,ij++) z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));
-                }
-            }
-        } else {
-
-            // Stripped Gauss-Seidel, using OpenMP locks to ensure that the
-            // strips don't conflict with each other
-#ifdef _OPENMP
-            int t=omp_get_thread_num(),js=t*n/nthr_smooth*m,je=(t+1)*n/nthr_smooth*m;
-#else
-            int t=0,js=0,je=mn;
-#endif
-            for(int j=js;j<je;j+=m) {
-                if(j==je-m&&(y_prd||t<nthr_smooth-1)) lock(t);
+            for(int j=0;j<je;j+=2*m) {
                 for(int i=0,ij=j;i<m;i++,ij++) z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));
-                if(j==js&&(y_prd||t!=0)) unlock(t==0?nthr_smooth-1:t-1);
+            }
+            if(je<mn) {
+#pragma omp single
+                for(int i=0,ij=je;i<m;i++,ij++) z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));
+            }
+        }
+    } else {
+
+        // Strip-based Gauss-Seidel. Each thread sweeps its own band of rows.
+        // Where two bands meet, the lower band's last row must wait until the
+        // upper band's first row is done. Each thread signals this with its
+        // own lock, which it sets on entry and unsets once its first row is
+        // complete; a thread that has to wait sets and immediately unsets its
+        // neighbor's lock. Every lock is therefore set and unset by a single
+        // thread within a single parallel region, as OpenMP requires. Each
+        // band has at least two rows, since nthr_max is at most n/2, so a
+        // thread always releases its own lock before it waits on another's.
+#pragma omp parallel num_threads(strip_threads())
+        {
+#ifdef _OPENMP
+            int t=omp_get_thread_num(),nt=omp_get_num_threads();
+#else
+            int t=0,nt=1;
+#endif
+            int js=t*n/nt*m,je=(t+1)*n/nt*m;
+            const bool sync=nt>1;
+            if(sync) {
+                lock(t);
+#pragma omp barrier
+            }
+            for(int j=js;j<je;j+=m) {
+                if(sync&&j==je-m&&(y_prd||t<nt-1)) {
+                    int u=t==nt-1?0:t+1;
+                    lock(u);unlock(u);
+                }
+                for(int i=0,ij=j;i<m;i++,ij++) z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));
+                if(sync&&j==js) unlock(t);
             }
         }
     }
@@ -167,16 +196,22 @@ void tgmg_base<S,V,M>::gauss_seidel() {
 /** Carries out a Gauss-Seidel sweep in reverse on the grid */
 template<class S,class V,class M>
 void tgmg_base<S,V,M>::gauss_seidel_reverse() {
+    if(gs_mode<2) {
+
+        // The even rows, then the odd rows, each in reverse. With periodicity
+        // in y and an odd number of rows, the first and last rows are both
+        // even and are neighbors across the periodic boundary, so the first
+        // row is done on its own once the others are complete.
+        const bool wrap=y_prd&&(n&1);
 #pragma omp parallel num_threads(nthr_smooth)
-    {
-        if(gs_mode<2) {
-            if(y_prd&&(n&1)) {
+        {
+            if(wrap) {
 #pragma omp for
-                for(int j=mn-1;j>=0;j-=2*m) {
-                    if(j==m-1) lock(0);
+                for(int j=mn-1;j>m-1;j-=2*m) {
                     for(int i=m-1,ij=j;i>=0;i--,ij--) z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));
-                    if(j==mn-1) unlock(0);
                 }
+#pragma omp single
+                for(int i=m-1,ij=m-1;i>=0;i--,ij--) z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));
             } else {
 #pragma omp for
                 for(int j=m-1;j<mn;j+=2*m) {
@@ -187,16 +222,32 @@ void tgmg_base<S,V,M>::gauss_seidel_reverse() {
             for(int j=2*m-1;j<mn;j+=2*m) {
                 for(int i=m-1,ij=j;i>=0;i--,ij--) z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));
             }
-        } else {
+        }
+    } else {
+
+        // Strip-based Gauss-Seidel in reverse, synchronized as in
+        // gauss_seidel(): here each thread's first row is the top of its band,
+        // and its last row must wait for the band below to do its top row.
+#pragma omp parallel num_threads(strip_threads())
+        {
 #ifdef _OPENMP
-            int t=omp_get_thread_num(),js=t*n/nthr_smooth*m,je=(t+1)*n/nthr_smooth*m;
+            int t=omp_get_thread_num(),nt=omp_get_num_threads();
 #else
-            int t=0,js=0,je=mn;
+            int t=0,nt=1;
 #endif
+            int js=t*n/nt*m,je=(t+1)*n/nt*m;
+            const bool sync=nt>1;
+            if(sync) {
+                lock(t);
+#pragma omp barrier
+            }
             for(int j=je-1;j>=js;j-=m) {
-                if(j==js+m-1&&(y_prd||t!=0)) lock(num_l+(t==0?nthr_smooth-1:t-1));
+                if(sync&&j==js+m-1&&(y_prd||t!=0)) {
+                    int u=t==0?nt-1:t-1;
+                    lock(u);unlock(u);
+                }
                 for(int i=m-1,ij=j;i>=0;i--,ij--) z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));
-                if(j==je-1&&(y_prd||t<nthr_smooth-1)) unlock(num_l+t);
+                if(sync&&j==je-1) unlock(t);
             }
         }
     }

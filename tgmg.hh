@@ -92,18 +92,18 @@ class tgmg_base {
         int nthr_r;
         /** The number of threads for interpolation. */
         int nthr_t;
-        /** The number of OpenMP locks. */
+        /** The number of OpenMP locks: one per thread for the strip-based
+         * Gauss--Seidel routines (gs_mode>=2), and none otherwise. */
         int num_l;
-        /** The number of locks actually allocated, which exceeds num_l
-         * when the reverse sweep's second bank is present. */
-        int num_l_alloc;
 #ifdef _OPENMP
-        /** Locks to ensure that Gauss-Seidel is applied consistently. */
+        /** Locks that let the strip-based Gauss--Seidel routines wait for a
+         * neighboring strip. Each is only ever set and unset by one thread
+         * within one parallel region, as OpenMP requires. */
         omp_lock_t* ol;
         /** The class destructor destroys the OpenMP locks. */
         ~tgmg_base() {
             if(ol!=NULL) {
-                for(int k=0;k<num_l_alloc;k++) omp_destroy_lock(ol+k);
+                for(int k=0;k<num_l;k++) omp_destroy_lock(ol+k);
                 delete [] ol;
             }
         }
@@ -128,26 +128,19 @@ class tgmg_base {
             nthr_t=thread_trunc(mn>>13);
             nthr_simp=thread_trunc(mn>>15);
 
-            // If the stripped Gauss-Seidel routine is being used, then
-            // initialize the OpenMP locks. gauss_seidel_reverse() uses a
-            // second bank of locks at num_l..num_l+nthr_smooth-1, so the
-            // array has to hold both: allocating only num_l of them left
-            // every index the reverse sweep touches past the end of the
-            // array and never passed to omp_init_lock.
-            num_l=gs_mode<2?(y_prd&&(n&1)?1:0)
-                             :(y_prd?nthr_max:nthr_max-1);
-            num_l_alloc=gs_mode<2?num_l:num_l+nthr_max;
-            if(num_l_alloc>0) {
-                ol=new omp_lock_t[num_l_alloc];
-                for(int k=0;k<num_l_alloc;k++) {
-                    omp_init_lock(ol+k);
-                    omp_set_lock(ol+k);
-                }
+            // If the strip-based Gauss-Seidel routines are being used, then
+            // create one OpenMP lock per thread. They are left unset here:
+            // each is set and unset by its own thread inside the smoothing
+            // routines.
+            num_l=gs_mode<2?0:nthr_max;
+            if(num_l>0) {
+                ol=new omp_lock_t[num_l];
+                for(int k=0;k<num_l;k++) omp_init_lock(ol+k);
             } else ol=NULL;
 #else
             // If OpenMP is not available, set the number of threads to 1
             nthr_max=nthr_smooth=nthr_r=nthr_t=nthr_simp=1;
-            num_l=0;num_l_alloc=0;
+            num_l=0;
 #endif
         }
         void jacobi();
@@ -211,6 +204,12 @@ class tgmg_base {
             return b[ij]-q.mul_a(i,ij)-q.a_cc(i,ij)*z[ij];
         }
     private:
+        /** Returns the number of threads to request for the strip-based
+         * Gauss--Seidel routines, which need one lock per thread. */
+        inline int strip_threads() {
+            int k=nthr_smooth<num_l?nthr_smooth:num_l;
+            return k<1?1:k;
+        }
         inline int thread_trunc(int v) {
             return v>=1?(v<=nthr_max?v:nthr_max):1;
         }
