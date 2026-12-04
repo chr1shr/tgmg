@@ -146,3 +146,100 @@ compiler shows the fault.
 
 An asymmetric preconditioner is *not* a usable workaround anywhere: a
 non-symmetric preconditioner violates what conjugate gradient assumes.
+
+## Seven machines, December 2026: the controlling variable is the OS
+
+The conditions above were measured on meili and elbrus and did not agree
+with each other. A matched sweep over seven machines settles which variable
+actually tracks the fault. Identical source throughout (`x_solve.cc`
+`274a0fd9`), same 384x384 problem, 20 timesteps, thread counts 1 upward,
+each point run twice, every run's exit status recorded.
+
+| machine | CPU | OS | compiler | threads 1..16 |
+|---|---|---|---|---|
+| spica | Apple M4 Pro | macOS | GCC 15.3 | `..............` |
+| wezen | Apple M6 | macOS | GCC 15.3 | `............` |
+| scafell | Xeon E5-1680 v2 | macOS | GCC 15.3 | `................` |
+| fuji | Core i7-8700B | macOS | GCC 15.3 | `............` |
+| hongkong | Xeon Gold 6248R | Ubuntu 22.04 | GCC 11.4 | `....AAA....AAAAS` |
+| zosma | Xeon E3-1275 v6 | Ubuntu 25 | GCC 15.2 | `....AAA.` |
+| meili | Xeon E3-1275 v6 | Ubuntu 25 | GCC 15.2 | `...ATT.S` |
+
+`.` ok, `A` abort, `T` hang, `S` segfault. zosma is walled, meili periodic,
+and both fail, so periodicity is not required here either.
+
+Three things follow.
+
+**It is not x86.** scafell is a Xeon with SMT running the identical walled
+configuration at every count to 16 without a single failure, and fuji is
+clean over 48 runs. 112 clean runs on Intel Macs.
+
+**It is not the compiler version.** hongkong fails with GCC 11.4, four
+major versions below the GCC 15.2 of zosma and meili, and all four clean
+Macs are on GCC 15.3. The earlier note that this is "GCC with libgomp"
+should be read as *Linux* libgomp: the MacPorts GCC on macOS is clean.
+
+**macOS being clean is not evidence of correctness.** glibc validates chunk
+headers on free and aborts; the macOS allocator does not appear to notice.
+The Mac runs should be treated as unproven rather than sound.
+
+The failure is also banded rather than monotonic in thread count — hongkong
+is fine at 1-4, broken at 5-7, fine again at 8-11, broken at 12-15 — which
+is what one expects if the damage lands in a neighbouring heap chunk whose
+identity depends on allocation layout.
+
+## Localising by hierarchy depth
+
+`TGMG_MIN_GRID` truncates the hierarchy. On zosma at 5 threads, walled,
+grid 384, whose levels are 385, 193, 97, 49, 25, 13, 7, 4 rows, three reps
+each:
+
+| coarsest level kept | levels | result |
+|---|---|---|
+| 7 rows | 6 | abort 3/3 |
+| 13 rows | 5 | abort 3/3 |
+| 25 rows | 4 | ok, ok, abort |
+| 49 rows | 3 | ok 3/3 |
+| 97 rows | 2 | ok 3/3 |
+| 193 rows | 1 | ok 3/3 |
+| none, top level only | 0 | ok 3/3 |
+
+Note that truncating raises the coarsest size *and* reduces the depth
+together, so this does not separate the two; it is consistent with the
+earlier finding that depth matters. What it adds is a sharp boundary on one
+problem: four levels is marginal and five is certain.
+
+`TGMG_NO_SYM` removes the abort here too, confirming the symmetric
+requirement. It then times out instead, which is the weaker preconditioner
+needing more MPCG iterations rather than a hang: with the hierarchy also
+truncated the same run completes in 163 s.
+
+## Further things ruled out
+
+* **Not an overrun of a level's own arrays.** Padding `s` by 64 entries,
+  and separately padding `z` and `b` by 64 each, leaves the abort
+  deterministic at 3/3. Bounds guards on every `z[ij]` write in all three
+  smoothing routines never fire.
+* **Not reproducible under valgrind** (hongkong, 5 threads): exits 0 with
+  no invalid read or write. Together with the clean AddressSanitizer runs,
+  no memory tool available on these machines reproduces it, consistent with
+  the timing-perturbation argument above.
+
+## A separate defect found along the way
+
+Valgrind reports 565 uninitialised-value errors in 11 contexts, all
+`gauss_seidel()` called from `thread_speed_test` via `tune_threads`. The
+tuner benchmarks the smoothers on arrays that have not been initialised.
+That is harmless for the data, since the results are discarded, but the
+timings it produces are taken on whatever happens to be in memory, and
+denormals or NaNs there would be slow in a way that has nothing to do with
+the thread count being tested. It may be worth zeroing the scratch arrays
+before timing on them.
+
+Separately, `gauss_seidel_reverse` in the strip-based path (`gs_mode >= 2`)
+indexes `ol[num_l + t]` for `t` in `0..nthr_smooth-1`, while `ol` is
+allocated with exactly `num_l` elements and only those are passed to
+`omp_init_lock`. Every index the reverse sweep uses is therefore past the
+end of the array and never initialised. This is *not* the bug documented
+here, because `x_solve` sets `gs_mode = 0` and never takes that path, but
+it will bite anyone who does use strip mode with a symmetric V-cycle.
