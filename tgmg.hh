@@ -89,13 +89,16 @@ class tgmg_base {
         int nthr_t;
         /** The number of OpenMP locks. */
         int num_l;
+        /** The number of locks actually allocated, which exceeds num_l
+         * when the reverse sweep's second bank is present. */
+        int num_l_alloc;
 #ifdef _OPENMP
         /** Locks to ensure that Gauss-Seidel is applied consistently. */
         omp_lock_t* ol;
         /** The class destructor destroys the OpenMP locks. */
         ~tgmg_base() {
             if(ol!=NULL) {
-                for(int k=0;k<num_l;k++) omp_destroy_lock(ol+k);
+                for(int k=0;k<num_l_alloc;k++) omp_destroy_lock(ol+k);
                 delete [] ol;
             }
         }
@@ -121,12 +124,17 @@ class tgmg_base {
             nthr_simp=thread_trunc(mn>>15);
 
             // If the stripped Gauss-Seidel routine is being used, then
-            // initialize the OpenMP locks
+            // initialize the OpenMP locks. gauss_seidel_reverse() uses a
+            // second bank of locks at num_l..num_l+nthr_smooth-1, so the
+            // array has to hold both: allocating only num_l of them left
+            // every index the reverse sweep touches past the end of the
+            // array and never passed to omp_init_lock.
             num_l=q.gs_mode<2?(y_prd&&(n&1)?1:0)
                              :(y_prd?nthr_max:nthr_max-1);
-            if(num_l>0) {
-                ol=new omp_lock_t[num_l];
-                for(int k=0;k<num_l;k++) {
+            num_l_alloc=q.gs_mode<2?num_l:num_l+nthr_max;
+            if(num_l_alloc>0) {
+                ol=new omp_lock_t[num_l_alloc];
+                for(int k=0;k<num_l_alloc;k++) {
                     omp_init_lock(ol+k);
                     omp_set_lock(ol+k);
                 }
@@ -134,7 +142,7 @@ class tgmg_base {
 #else
             // If OpenMP is not available, set the number of threads to 1
             nthr_max=nthr_smooth=nthr_r=nthr_t=nthr_simp=1;
-            num_l=0;
+            num_l=0;num_l_alloc=0;
 #endif
         }
         void jacobi();
