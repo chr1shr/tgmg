@@ -243,3 +243,60 @@ allocated with exactly `num_l` elements and only those are passed to
 end of the array and never initialised. This is *not* the bug documented
 here, because `x_solve` sets `gs_mode = 0` and never takes that path, but
 it will bite anyone who does use strip mode with a symmetric V-cycle.
+
+## The December fixes do not fix this, and they hide it
+
+Two defects were fixed in `d0b023d` and `6ac6110` (the lock array, and
+`tune_threads` timing on uninitialised arrays). On zosma the failure then
+stopped reproducing, which looked like a cure. It is not one. Controlled
+build variants, grid 384 walled, 5 and 6 threads:
+
+| variant | `tgmg.hh` | `tune_threads` | result |
+|---|---|---|---|
+| A | `num_l_alloc` added | `temp_b` + zeroing | ok 2/2 |
+| B | `num_l_alloc` added | `temp_b`, no zeroing | ok 3/3 |
+| C | `num_l_alloc` added | **original** | ok 3/3 |
+| D | **pristine** | **original** | **abort 6/6** |
+
+C differs from D only by the `int num_l_alloc` member, and for `gs_mode=0`
+that member is inert: `num_l` is 0, so `num_l_alloc` is 0, `ol` is NULL,
+and not one instruction of the lock code runs. Its only effect is four more
+bytes in `tgmg_base`, which changes the object's size and so the heap
+layout. The corruption still happens; it merely lands somewhere glibc does
+not check.
+
+**This is worse than the abort.** The abort was the only indication that
+anything was wrong. A build that corrupts the heap quietly is harder to
+catch than one that dies, and anyone pulling the current TGMG and finding
+the crash gone on Linux will reasonably but wrongly conclude it is fixed.
+
+Both fixes should stay: the lock overflow is real for `gs_mode >= 2`, and
+timing on indeterminate values is real. Neither addresses this bug, and the
+commit messages should not be read as claiming otherwise.
+
+The same caution applies to every "the symptom went away" result in this
+file, including the earlier lock-array padding experiment, which also moved
+the layout and also looked like a cure for one run in nine.
+
+## Strip mode, and what it does not yet prove
+
+With `x_solve` built `-DX_SOLVE_GS_MODE=2`, so that TGMG uses the
+strip-based smoother instead of the red-black one, zosma is clean at every
+thread count from 1 to 8, three reps each, 24 of 24.
+
+That is consistent with the fault living in the `gs_mode < 2` path, which
+would be a useful narrowing. But it is not yet established, because strip
+mode also perturbs the layout: `num_l` becomes `nthr_max-1` rather than 0,
+so an `omp_lock_t` array is allocated where previously `ol` was NULL. By
+the argument above, that alone could be the whole effect.
+
+The experiment that would separate them: build `gs_mode = 0` with a dummy
+allocation the same size as strip mode's lock array and nothing else
+changed. If that is also clean, the layout explains it and strip mode tells
+us nothing about the code path. If it still aborts, the red-black path is
+genuinely implicated.
+
+A layout-independent detector would be worth more than any of this. A
+canary region allocated around each level's arrays, checked after every
+V-cycle, would say *when* the corruption happens rather than whether this
+particular binary happens to survive it.
