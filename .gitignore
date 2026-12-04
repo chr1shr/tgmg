@@ -1,0 +1,19 @@
+# Generated from tgmg.in.cc by tgmg_compile.pl
+tgmg.cc
+
+# Build artefacts
+*.o
+*.a
+*~
+mpcg_test
+pfd_test
+pfd_time
+pfem_sym
+pfem_test
+vpfem_test
+
+# Test output
+sol.*
+src.*
+b.*
+z.*
