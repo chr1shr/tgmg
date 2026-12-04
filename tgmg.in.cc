@@ -426,8 +426,7 @@ void tgmg<S,V,M>::tune_threads(double res_factor) {
         // Timing on indeterminate values is not meaningful, since denormals
         // and NaNs are slow for reasons that have nothing to do with the
         // thread count being tested, so clear them first.
-        memset(cur_z,0,size_z);
-        memset(cur_b,0,size_z);
+        for(int k=(l==-1?mn:mg[l]->mn)-1;k>=0;k--) cur_z[k]=cur_b[k]=V(0.);
 
         // Tune all four operations that use this solution array
         for(int type=0;type<(l==ml-1?2:4);type++)
