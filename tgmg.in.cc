@@ -49,17 +49,22 @@ void tgmg<S,V,M>::print_hierarchy() {
     }
 }
 
-/** Calculates the sum of squares of residuals.
+/** Calculates the sum of squares of residuals. Each row is summed by one
+ * thread and the rows are then added in order, so that the result does not
+ * depend on the number of threads or the order in which they finish, as it
+ * would with an OpenMP reduction clause.
  * \return The sum. */
 template<class S,class V,class M>
 double tgmg_base<S,V,M>::mds() {
-    double c=0;
-#pragma omp parallel for num_threads(nthr_r) reduction(+:c)
-    for(int j=0;j<mn;j+=m) {
+    double *cr=new double[n],c=0;
+#pragma omp parallel for num_threads(nthr_r)
+    for(int j=0;j<n;j++) {
         double cl=0;
-        for(int i=0,ij=j;i<m;i++,ij++) cl+=mod_sq(b[ij]-q.mul_a(i,ij)-q.a_cc(i,ij)*z[ij]);
-        c+=cl;
+        for(int i=0,ij=j*m;i<m;i++,ij++) cl+=mod_sq(b[ij]-q.mul_a(i,ij)-q.a_cc(i,ij)*z[ij]);
+        cr[j]=cl;
     }
+    for(int j=0;j<n;j++) c+=cr[j];
+    delete [] cr;
     return c;
 }
 
