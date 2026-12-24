@@ -58,9 +58,9 @@ struct vpoiss_fem {
     inline bool not_u(int ij) {return y_prd||ij<mn-m;}
     inline bool not_du(int ij) {return y_prd||(ij>=m&&ij<mn-m);}
     inline double c_dl(int i,int ij) {return c[ij];}
-    inline double c_dr(int i,int ij) {return not_r(i)?c[ij+1]:c[ij+1-m];}
-    inline double c_ul(int i,int ij) {return not_u(ij)?c[ij+m]:c[ij+m-mn];}
-    inline double c_ur(int i,int ij) {return c[ij+(not_r(i)?1:1-m)+(not_u(ij)?m:m-mn)];}
+    inline double c_dr(int i,int ij) {return c[ij+(i<m-1?1:1-m)];}
+    inline double c_ul(int i,int ij) {return c[ij+(ij<mn-m?m:m-mn)];}
+    inline double c_ur(int i,int ij) {return c[ij+(i<m-1?1:1-m)+(ij<mn-m?m:m-mn)];}
     inline double a_dl(int i,int ij) {return not_d(ij)&&not_l(i)?fc*c_dl(i,ij):0;}
     inline double a_dr(int i,int ij) {return not_d(ij)&&not_r(i)?fc*c_dr(i,ij):0;}
     inline double a_ul(int i,int ij) {return not_u(ij)&&not_l(i)?fc*c_ul(i,ij):0;}
