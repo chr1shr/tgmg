@@ -23,7 +23,7 @@ the library, the user specifies the linear system to be solved, either by writin
 a short problem class that contains the matrix entries, or by filling in a matrix.
 Several examples are provided. This documentation assumes that the reader is
 familiar with the principles behind multigrid methods; for an introduction, see
-the textbooks by Briggs *et al.* [2] and Demmel [1].
+the textbooks by Briggs *et al.* [1] and Demmel [2].
 
 ## Quick start
 This complete program solves the Poisson equation -&nabla;&sup2;u=1 on the unit
@@ -217,7 +217,7 @@ The first few lines describe the hierarchy of coarser grids that TGMG has
 created. Each grid is made from the previous one by keeping every other grid
 point in each direction, along with the end points if the grid is not periodic.
 For non-periodic grids, using problem dimensions of 2<sup>k</sup>+1 gives a
-convenient implementation [2], since every grid in the hierarchy has an odd
+convenient implementation [1], since every grid in the hierarchy has an odd
 number of points, so that the points that are kept are evenly spaced. For
 periodic grids, dimensions of 2<sup>k</sup> have the same property.
 
@@ -472,12 +472,12 @@ of the U.S. DOE Office of Science Advanced Scientific Computing Research under
 contract number DE-AC02-05CH11231.
 
 ## Bibliography
-1. James W. Demmel, *Applied Numerical Linear Algebra*, SIAM (1997).
-   [doi:10.1137/1.9781611971446](https://doi.org/10.1137/1.9781611971446)
-
-2. William L. Briggs, Van Emden Henson, and Steve F. McCormick, *A Multigrid
+1. William L. Briggs, Van Emden Henson, and Steve F. McCormick, *A Multigrid
    Tutorial, Second Edition*, SIAM (2000).
    [doi:10.1137/1.9780898719505](https://doi.org/10.1137/1.9780898719505)
+
+2. James W. Demmel, *Applied Numerical Linear Algebra*, SIAM (1997).
+   [doi:10.1137/1.9781611971446](https://doi.org/10.1137/1.9781611971446)
 
 3. Mark Sussman, Ann S. Almgren, John B. Bell, Phillip Colella, Louis H.
    Howell, and Michael L. Welcome, *An adaptive level set approach for
@@ -496,7 +496,8 @@ contract number DE-AC02-05CH11231.
 
 6. Nicholas J. Derr, David C. Fronk, Christoph A. Weber, Amala Mahadevan, Chris
    H. Rycroft, and L. Mahadevan, *Flow-driven branching in a frangible porous
-   medium*, [arXiv:2007.02997](https://arxiv.org/abs/2007.02997) (2020).
+   medium*, Phys. Rev. Lett. **125**, 158002 (2020).
+   [doi:10.1103/PhysRevLett.125.158002](https://doi.org/10.1103/PhysRevLett.125.158002)
 
 7. O. Tatebe, *The multigrid preconditioned conjugate gradient method*, in 6th
    Copper Mountain Conference on Multigrid Methods, Copper Mountain, CO, April
