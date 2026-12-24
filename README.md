@@ -60,6 +60,10 @@ After this, the code examples can be compiled by typing
 ```Shell
 make
 ```
+The multigrid operators can be tested on a range of small grids by typing
+```Shell
+make check
+```
 
 ## Finite-difference example
 The example program **pfd_test.cc** demonstrates using the library to solve the

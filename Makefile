@@ -5,7 +5,7 @@ include ../config.mk
 objs=poisson_fd.o poisson_fem.o conj_grad.o mpcg_fem.o vpoiss_fem.o
 src=$(patsubst %.o,%.cc,$(objs))
 tgmg_src=tgmg_config.hh tgmg.hh tgmg.cc
-execs=pfd_test pfd_time pfem_test pfem_sym vpfem_test mpcg_test
+execs=pfd_test pfd_time pfem_test pfem_sym vpfem_test mpcg_test op_test
 
 #Makefile rules
 all: $(execs)
@@ -35,6 +35,12 @@ pfem_sym: pfem_sym.cc vpoiss_fem.o
 mpcg_test: mpcg_test.cc conj_grad.o mpcg_fem.o vpoiss_fem.o
 	$(cxx) $(cflags) -o $@ $^
 
+op_test: op_test.cc tgmg.cc tgmg.hh tgmg_config.hh tgmg_predict.hh
+	$(cxx) $(cflags) -o $@ $<
+
+check: op_test
+	./op_test
+
 %.o: %.cc
 	$(cxx) $(cflags) -c $<
 
@@ -44,4 +50,4 @@ tgmg.cc: tgmg.in.cc tgmg_compile.pl
 clean:
 	rm -f $(execs) $(objs)
 
-.PHONY: all clean lib depend
+.PHONY: all check clean lib depend

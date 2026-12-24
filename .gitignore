@@ -6,6 +6,7 @@ tgmg.cc
 *.a
 *~
 mpcg_test
+op_test
 pfd_test
 pfd_time
 pfem_sym
