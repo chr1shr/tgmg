@@ -637,8 +637,8 @@ V tgmg_level<V,M>::mul_a_narrow(int i,int ij) {
     return ans;
 }
 
-/** Applies the restriction operation, computing the residual at the current
- * level and projecting it the level below. */
+/** Applies the interpolation operation, adding the solution at the current level
+ * to the solution on the parent grid. */
 template<class V,class M>
 void tgmg_level<V,M>::apply_t() {
 
@@ -682,7 +682,6 @@ void tgmg_level<V,M>::apply_t() {
             if(!(um&1)) {
                 yp++;
                 if(x_prd) {
-                    zi=*zp+zp[1-m];
                     *yp+=0.25*(*zp+zp[1-m]+zp[m-mn]+*z);
                 } else {
                     zp++;
