@@ -180,7 +180,7 @@ void tgmg_base<S,V,M>::gauss_seidel() {
 #else
             int t=0,nt=1;
 #endif
-            int js=t*n/nt*m,je=(t+1)*n/nt*m;
+            int js=strip_start(t,nt),je=strip_start(t+1,nt);
             const bool sync=nt>1;
             if(sync) {
                 lock(t);
@@ -240,7 +240,7 @@ void tgmg_base<S,V,M>::gauss_seidel_reverse() {
 #else
             int t=0,nt=1;
 #endif
-            int js=t*n/nt*m,je=(t+1)*n/nt*m;
+            int js=strip_start(t,nt),je=strip_start(t+1,nt);
             const bool sync=nt>1;
             if(sync) {
                 lock(t);
@@ -604,7 +604,7 @@ void tgmg<S,V,M>::set_threads(int l,int type,int nthr) {
  * \return The matrix product at the grid point. */
 template<class V,class M>
 V tgmg_level<V,M>::mul_a(int i,int ij) {
-    M *e=s+10*ij;V *f=z+ij;
+    M *e=sp(ij);V *f=z+ij;
     return ij<m?(m==1||n==1?mul_a_narrow(i,ij):
                  i==0?tsub_contrib(0,0):
                  i==m-1?tsub_contrib(2,0):
@@ -628,7 +628,7 @@ V tgmg_level<V,M>::mul_a(int i,int ij) {
 template<class V,class M>
 V tgmg_level<V,M>::mul_a_narrow(int i,int ij) {
     const int j=ij/m;
-    M *e=s+10*ij;V ans=V(0.);
+    M *e=sp(ij);V ans=V(0.);
     for(int k=0;k<9;k++) if(k!=4) {
         int ci=i+k%3-1,cj=j+k/3-1;
         if(ci<0||ci>=m) {if(!x_prd) continue;ci+=ci<0?m:-m;}
@@ -757,32 +757,33 @@ void tgmg_base<S,V,M>::r_periodic_line_add(V* cp,int ij);
  * entries on this grid by the restriction and interpolation operators. */
 template<class S,class V,class M>
 void tgmg_base<S,V,M>::rat() {
+    const size_t sm5=static_cast<size_t>(5)*sm;
     if(y_prd) {
         if((n&1)==0) {
             rat_line(t,176,0); //IR
 #pragma omp parallel for num_threads(nthr_smooth)
-            for(int j=2;j<n;j+=2) rat_line(t+5*sm*j,160,j*m); //RR
+            for(int j=2;j<n;j+=2) rat_line(t+sm5*j,160,j*m); //RR
         } else if(n==1) rat_line(t,80,0); //DD
         else {
             rat_line(t,144,0); //DR
 #pragma omp parallel for num_threads(nthr_smooth)
-            for(int j=2;j<n-2;j+=2) rat_line(t+5*sm*j,160,j*m); //RR
-            rat_line(t+10*sm*(sn-1),96,(n-1)*m); //RD
+            for(int j=2;j<n-2;j+=2) rat_line(t+sm5*j,160,j*m); //RR
+            rat_line(t+sm5*(2*(sn-1)),96,(n-1)*m); //RD
         }
         if(sn==1) rat_collapse_y();
     } else {
         if(n==1) rat_line(t,0,0); //HH
         else if(n==2) {
             rat_line(t,64,0); //HD
-            rat_line(t+10*sm,16,m); //DH
+            rat_line(t+sm5*2,16,m); //DH
         } else {
             rat_line(t,128,0); //HR
 #pragma omp parallel for num_threads(nthr_smooth)
-            for(int j=2;j<n-2;j+=2) rat_line(t+5*sm*j,160,j*m); //RR
-            if(n&1) rat_line(t+10*sm*(sn-1),32,(n-1)*m); //RH
+            for(int j=2;j<n-2;j+=2) rat_line(t+sm5*j,160,j*m); //RR
+            if(n&1) rat_line(t+sm5*(2*(sn-1)),32,(n-1)*m); //RH
             else {
-                rat_line(t+10*sm*(sn-2),96,(n-2)*m); //RD
-                rat_line(t+10*sm*(sn-1),16,(n-1)*m); //DH
+                rat_line(t+sm5*(2*(sn-2)),96,(n-2)*m); //RD
+                rat_line(t+sm5*(2*(sn-1)),16,(n-1)*m); //DH
             }
         }
     }
@@ -834,7 +835,7 @@ void tgmg_base<S,V,M>::rat_line(M* tp,unsigned int wy,int ij) {
 template<class S,class V,class M>
 void tgmg_base<S,V,M>::rat_collapse_x() {
     printf("X %d %d %d %d\n",m,n,sm,sn);
-    for(M *tp=t;tp<t+10*sn;tp+=10) {
+    for(M *tp=t,*te=t+static_cast<size_t>(10)*sn;tp<te;tp+=10) {
         tp[1]+=*tp+tp[2];*tp=M(0.0);tp[2]=M(0.0);
         tp[4]+=tp[3]+tp[5];tp[9]=1./tp[4];tp[3]=M(0.0);tp[5]=M(0.0);
         tp[7]+=tp[6]+tp[8];tp[6]=M(0.0);tp[8]=M(0.0);
@@ -847,7 +848,7 @@ void tgmg_base<S,V,M>::rat_collapse_x() {
 template<class S,class V,class M>
 void tgmg_base<S,V,M>::rat_collapse_y() {
     printf("Y %d %d %d %d\n",m,n,sm,sn);
-    for(M *tp=t;tp<t+10*sm;tp+=10) {
+    for(M *tp=t,*te=t+static_cast<size_t>(10)*sm;tp<te;tp+=10) {
         tp[3]+=*tp+tp[6];*tp=M(0.0);tp[6]=M(0.0);
         tp[4]+=tp[1]+tp[7];tp[9]=1./tp[4];tp[1]=M(0.0);tp[7]=M(0.0);
         tp[5]+=tp[2]+tp[8];tp[2]=M(0.0);tp[8]=M(0.0);

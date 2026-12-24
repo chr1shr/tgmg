@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <climits>
 #include <cmath>
 #include <complex>
 #include <limits>
@@ -29,6 +30,19 @@ inline float float_output(std::complex<double> c) {return float(std::abs(c));}
 inline void tgmg_fatal_error(const char *p,int status) {
     fprintf(stderr,"tgmg: %s\n",p);
     exit(status);
+}
+
+/** \brief Computes the total number of points in a grid, checking that the grid
+ * indices can be represented.
+ *
+ * The grid is indexed using integers, and loops over the rows can step up to two
+ * rows past the end, so (n+2)*m must be representable.
+ * \param[in] (m,n) the grid dimensions.
+ * \return The total number of grid points. */
+inline int tgmg_grid_points(int m,int n) {
+    if(m<1||n<1) tgmg_fatal_error("Grid dimensions must be positive",TGMGPP_ERROR);
+    if(n>INT_MAX-2||m>INT_MAX/(n+2)) tgmg_fatal_error("Grid is too large to index with integers",TGMGPP_ERROR);
+    return m*n;
 }
 
 /** \brief A general function for setting the accuracy threshold on the squared
@@ -114,7 +128,7 @@ class tgmg_base {
         inline void unlock(int t) {}
 #endif
         tgmg_base(S &q_,const int m_,const int n_,const bool x_prd_,const bool y_prd_,const char gs_mode_,V* b_,V* z_)
-            : m(m_), n(n_), mn(m*n), sm((m_+(x_prd_?1:2))>>1),
+            : m(m_), n(n_), mn(tgmg_grid_points(m_,n_)), sm((m_+(x_prd_?1:2))>>1),
             sn((n_+(y_prd_?1:2))>>1), x_prd(x_prd_), y_prd(y_prd_), gs_mode(gs_mode_), mn_inv(1./mn),
             b(b_), z(z_), c(NULL), q(q_), t(NULL) {
 #ifdef _OPENMP
@@ -210,6 +224,12 @@ class tgmg_base {
             int k=nthr_smooth<num_l?nthr_smooth:num_l;
             return k<1?1:k;
         }
+        /** Returns the grid index of the first point in a strip.
+         * \param[in] t the strip number.
+         * \param[in] nt the total number of strips. */
+        inline int strip_start(int t,int nt) {
+            return static_cast<int>(static_cast<size_t>(t)*n/nt)*m;
+        }
         inline int thread_trunc(int v) {
             return v>=1?(v<=nthr_max?v:nthr_max):1;
         }
@@ -254,7 +274,7 @@ class tgmg_level : public tgmg_base<tgmg_level<V,M>,V,M> {
         using tgmg_base<tgmg_level<V,M>,V,M>::gs_mode;
         tgmg_level(int m_,int n_,bool x_prd_,bool y_prd_,char gs_mode_,V* y_,int um_,int un_)
             : tgmg_base<tgmg_level<V,M>,V,M>(*this,m_,n_,x_prd_,y_prd_,gs_mode_,new V[m_*n_],new V[m_*n_]),
-            s(new M[10*m_*n_]), y(y_), um(um_), un(un_) {}
+            s(new M[static_cast<size_t>(10)*m_*n_]), y(y_), um(um_), un(un_) {}
         /** The class destructor clears the dynamically allocated
          * arrays for the solution, source terms, and matrix entries on
          * this level. */
@@ -264,16 +284,19 @@ class tgmg_level : public tgmg_base<tgmg_level<V,M>,V,M> {
             delete [] b;
         }
         void apply_t();
-        inline M a_dl(int i,int ij) {return s[10*ij];}
-        inline M a_dc(int i,int ij) {return s[10*ij+1];}
-        inline M a_dr(int i,int ij) {return s[10*ij+2];}
-        inline M a_cl(int i,int ij) {return s[10*ij+3];}
-        inline M a_cc(int i,int ij) {return s[10*ij+4];}
-        inline M a_cr(int i,int ij) {return s[10*ij+5];}
-        inline M a_ul(int i,int ij) {return s[10*ij+6];}
-        inline M a_uc(int i,int ij) {return s[10*ij+7];}
-        inline M a_ur(int i,int ij) {return s[10*ij+8];}
-        inline V inv_cc(int i,int ij,V v) {return s[10*ij+9]*v;}
+        /** Returns a pointer to the ten stored matrix entries for a grid
+         * point. The index can exceed the range of an integer. */
+        inline M* sp(int ij) {return s+static_cast<size_t>(10)*ij;}
+        inline M a_dl(int i,int ij) {return *sp(ij);}
+        inline M a_dc(int i,int ij) {return sp(ij)[1];}
+        inline M a_dr(int i,int ij) {return sp(ij)[2];}
+        inline M a_cl(int i,int ij) {return sp(ij)[3];}
+        inline M a_cc(int i,int ij) {return sp(ij)[4];}
+        inline M a_cr(int i,int ij) {return sp(ij)[5];}
+        inline M a_ul(int i,int ij) {return sp(ij)[6];}
+        inline M a_uc(int i,int ij) {return sp(ij)[7];}
+        inline M a_ur(int i,int ij) {return sp(ij)[8];}
+        inline V inv_cc(int i,int ij,V v) {return sp(ij)[9]*v;}
         V mul_a(int i,int ij);
         V mul_a_narrow(int i,int ij);
         void print_rat();
