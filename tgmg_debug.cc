@@ -19,7 +19,7 @@ void tgmg_level<V,M>::print_rat() {
 template<class S,class V,class M>
 void tgmg<S,V,M>::check_symmetric() {
     bool sym=true,ll,rr;
-    int ri,li;
+    int ri=0,li=0;
     for(int j=0,ij=0;j<n;j++) for(int i=0;i<m;i++,ij++) {
 
         // Check for which neighbors are available in the left and right
@@ -33,7 +33,7 @@ void tgmg<S,V,M>::check_symmetric() {
 
         // Check the four matrix entries to the up and to the right, so that
         // every pair of entries is considered exactly once
-        if(rr) sym&=sym_check(i,ij+ri,q.a_cr(i,ij),q.a_cl(i+ri,ij+ri),"cl","cr");
+        if(rr) sym&=sym_check(ij,ij+ri,q.a_cr(i,ij),q.a_cl(i+ri,ij+ri),"cr","cl");
         if(j<n-1||y_prd) {
             int uij=ij+(j<n-1?m:m-mn);
             if(ll) sym&=sym_check(ij,uij+li,q.a_ul(i,ij),q.a_dr(i+li,uij+li),"ul","dr");
@@ -47,8 +47,8 @@ void tgmg<S,V,M>::check_symmetric() {
 /** Checks to see if two matrix entries are consistent with being symmetric.
  * \param[in] ij the first grid point index.
  * \param[in] ij2 the second grid point index.
- * \param[in] v the value of the first matrix entry.
- * \param[in] v the value of the second matrix entry.
+ * \param[in] a the value of the first matrix entry.
+ * \param[in] a2 the value of the second matrix entry.
  * \param[in] p the two character code for the first matrix entry.
  * \param[in] p2 the two character code for the second matrix entry.
  * \return Whether the matrix entries are consistent with symmetry or not. */
