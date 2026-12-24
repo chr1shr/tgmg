@@ -59,6 +59,8 @@ inline F tgmg_accuracy(F typical,F mult=1e4) {
     return acc*acc;
 }
 
+#include "tgmg_problem.hh"
+
 /** \brief Describes how the grid points in one direction are coarsened.
  *
  * The points on a level are evenly spaced, apart from an end cell that can have
@@ -574,8 +576,12 @@ class tgmg_direct {
         void project(const F *x,int p,F *y);
 };
 
-/** \brief Template representing the top level of a multigrid hierarchy. */
-template<class S,class V,class M>
+/** \brief Template representing the top level of a multigrid hierarchy.
+ * \tparam S the problem class.
+ * \tparam V the data type of the source and solution.
+ * \tparam M the data type of the matrix entries. If the problem class is derived
+ *           from one of the base classes, then V and M can be omitted. */
+template<class S,class V=typename S::vector_type,class M=typename S::matrix_type>
 class tgmg : public tgmg_base<S,V,M> {
     public:
         using tgmg_base<S,V,M>::m;

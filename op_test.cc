@@ -1,7 +1,9 @@
 // Regression test for the multigrid operators. For every small grid size and
 // choice of periodicity, a problem with random stencil entries is created, and
 // each operation on every level of the hierarchy is compared with the same
-// calculation done using dense matrices. Run it using "make check".
+// calculation done using dense matrices. This is repeated for a problem class that
+// contains all of the functions, and for ones that use the base classes in
+// tgmg_problem.hh. Run it using "make check".
 
 #include <cmath>
 #include <cstdio>
@@ -19,36 +21,37 @@ const double tol=1e-10;
 /** Returns a random number between -1 and 1. */
 inline double rnd() {return 2.*rand()/RAND_MAX-1.;}
 
-/** Problem class with a random diagonally dominant stencil at each point. */
-struct rand_prob {
-    const int m,n,mn;
-    const bool x_prd,y_prd;
-    const char gs_mode;
-    const double acc;
+/** A set of random diagonally dominant stencils. */
+struct rand_stencil {
+    const int gm,gn,gmn;
+    const bool gx_prd,gy_prd;
+    /** Whether there are entries for the diagonal neighbors. */
+    const bool diag;
     /** The number of times a stencil entry was requested at an invalid grid
      * point. */
     int bad;
-    dvec z,b,A;
-    rand_prob(int m_,int n_,bool x_prd_,bool y_prd_,char gs_mode_) : m(m_),
-        n(n_), mn(m*n), x_prd(x_prd_), y_prd(y_prd_), gs_mode(gs_mode_),
-        acc(1e-20), bad(0), z(mn), b(mn), A(9*mn) {
-        for(int ij=0;ij<mn;ij++) {
-            z[ij]=rnd();b[ij]=rnd();
-            for(int k=0;k<9;k++) {
-                int q=nbr(ij%m,ij/m,k);
-                A[9*ij+k]=k==4?12+rnd():(q<0||q==ij?0:rnd());
-            }
+    dvec A;
+    /** Creates the stencils.
+     * \param[in] outside the value for entries that refer to a point outside the
+     *                    grid. */
+    rand_stencil(int m,int n,bool x_prd,bool y_prd,bool diag_,double outside)
+        : gm(m), gn(n), gmn(m*n), gx_prd(x_prd), gy_prd(y_prd), diag(diag_),
+        bad(0), A(9*gmn) {
+        for(int ij=0;ij<gmn;ij++) for(int k=0;k<9;k++) {
+            int q=nbr(ij%gm,ij/gm,k);
+            const bool on=diag||(k&1)||k==4;
+            A[9*ij+k]=k==4?12+rnd():(!on||q==ij?0:(q<0?outside:rnd()));
         }
     }
     /** Finds the grid index of a neighbor, or -1 if there isn't one. */
     int nbr(int i,int j,int k) {
         i+=k%3-1;j+=k/3-1;
-        if(x_prd) i=(i+m)%m;
-        if(y_prd) j=(j+n)%n;
-        return i<0||i>=m||j<0||j>=n?-1:i+m*j;
+        if(gx_prd) i=(i+gm)%gm;
+        if(gy_prd) j=(j+gn)%gn;
+        return i<0||i>=gm||j<0||j>=gn?-1:i+gm*j;
     }
     double a(int i,int ij,int k) {
-        if(ij<0||ij>=mn||ij%m!=i) {bad++;return 0;}
+        if(ij<0||ij>=gmn||ij%gm!=i) {bad++;return 0;}
         return A[9*ij+k];
     }
     double a_dl(int i,int ij) {return a(i,ij,0);}
@@ -60,6 +63,21 @@ struct rand_prob {
     double a_ul(int i,int ij) {return a(i,ij,6);}
     double a_uc(int i,int ij) {return a(i,ij,7);}
     double a_ur(int i,int ij) {return a(i,ij,8);}
+};
+
+/** Problem class that contains all of the members and functions. */
+struct full_prob : public rand_stencil {
+    const int m,n,mn;
+    const bool x_prd,y_prd;
+    const char gs_mode;
+    const double acc;
+    dvec zv,bv;
+    double *z,*b;
+    full_prob(int m_,int n_,bool x_prd_,bool y_prd_,char gs_mode_)
+        : rand_stencil(m_,n_,x_prd_,y_prd_,true,0.), m(m_), n(n_), mn(m*n),
+        x_prd(x_prd_), y_prd(y_prd_), gs_mode(gs_mode_), acc(1e-20), zv(mn),
+        bv(mn), z(&zv[0]), b(&bv[0]) {}
+    static const char* name() {return "full class";}
     double inv_cc(int i,int ij,double v) {return v/a(i,ij,4);}
     double mul_a(int i,int ij) {
         double s=0;
@@ -71,17 +89,51 @@ struct rand_prob {
     }
 };
 
+// Problem classes that use the base classes. Entries that refer to points outside
+// the grid are set to a large value, since they should be ignored.
+struct nine_prob : public rand_stencil, public tgmg_nine_point<nine_prob> {
+    nine_prob(int m_,int n_,bool x_prd_,bool y_prd_,char gs_mode_)
+        : rand_stencil(m_,n_,x_prd_,y_prd_,true,1e5),
+        tgmg_nine_point<nine_prob>(m_,n_,x_prd_,y_prd_) {gs_mode=gs_mode_;}
+    static const char* name() {return "tgmg_nine_point";}
+};
+struct five_prob : public tgmg_five_point<five_prob> {
+    rand_stencil r;
+    int &bad;
+    five_prob(int m_,int n_,bool x_prd_,bool y_prd_,char gs_mode_)
+        : tgmg_five_point<five_prob>(m_,n_,x_prd_,y_prd_),
+        r(m_,n_,x_prd_,y_prd_,false,1e5), bad(r.bad) {gs_mode=gs_mode_;}
+    static const char* name() {return "tgmg_five_point";}
+    double a_dc(int i,int ij) {return r.a_dc(i,ij);}
+    double a_cl(int i,int ij) {return r.a_cl(i,ij);}
+    double a_cc(int i,int ij) {return r.a_cc(i,ij);}
+    double a_cr(int i,int ij) {return r.a_cr(i,ij);}
+    double a_uc(int i,int ij) {return r.a_uc(i,ij);}
+};
+struct matrix_prob : public tgmg_matrix<> {
+    int bad;
+    matrix_prob(int m_,int n_,bool x_prd_,bool y_prd_,char gs_mode_)
+        : tgmg_matrix<>(m_,n_,x_prd_,y_prd_), bad(0) {
+        rand_stencil r(m,n,x_prd,y_prd,true,1e5);
+        for(int ij=0;ij<mn;ij++) for(int k=0;k<9;k++)
+            a(ij%m,ij/m,k%3-1,k/3-1)=r.A[9*ij+k];
+        gs_mode=gs_mode_;
+    }
+    static const char* name() {return "tgmg_matrix";}
+};
+
 #include "tgmg.cc"
 
 /** Counters for the number of tests, and the number of failures. */
 int tests=0,fails=0;
 
 /** Registers the result of a test, printing a message if it fails. */
-void check(const char *op,double err,rand_prob &p,int l) {
+template<class P>
+void check(const char *op,double err,P &p,int l) {
     tests++;
     if(err<tol) return;
-    if(++fails<=20) printf("FAIL: %s on level %d of %d x %d, periodic (%d,%d), gs_mode %d, error %g\n",
-                           op,l,p.m,p.n,p.x_prd,p.y_prd,p.gs_mode,err);
+    if(++fails<=20) printf("FAIL: %s on level %d of %d x %d, periodic (%d,%d), gs_mode %d, using %s, error %g\n",
+                           op,l,p.m,p.n,p.x_prd,p.y_prd,p.gs_mode,P::name(),err);
 }
 
 /** Finds the maximum difference between a vector and an array. */
@@ -173,8 +225,8 @@ void dense_gs(dmat &D,dvec &b,dvec &y,std::vector<int> &rows,int m,bool rev) {
  * \param[in] D the dense matrix on this level.
  * \param[in] p the top level problem.
  * \param[in] l the level number to use in messages. */
-template<class L>
-void test_smoothers(L &g,dmat &D,rand_prob &p,int l) {
+template<class L,class P>
+void test_smoothers(L &g,dmat &D,P &p,int l) {
     const int m=g.m,n=g.n,mn=m*n;
     dvec z0(g.z,g.z+mn),b(g.b,g.b+mn);
     int i,j;
@@ -222,8 +274,8 @@ void test_smoothers(L &g,dmat &D,rand_prob &p,int l) {
  * \param[in] h the coarser level.
  * \param[in] (D,T) the dense matrix on the finer level, and the dense
  *                  interpolation matrix. */
-template<class L>
-void test_restrict(L &g,tgmg_level<double,double> &h,dmat &D,dmat &T,rand_prob &p,int l) {
+template<class L,class P>
+void test_restrict(L &g,tgmg_level<double,double> &h,dmat &D,dmat &T,P &p,int l) {
     dvec r(h.mn,0.);
     for(int i=0;i<g.mn;i++) {
         double s=g.b[i];
@@ -235,9 +287,11 @@ void test_restrict(L &g,tgmg_level<double,double> &h,dmat &D,dmat &T,rand_prob &
 }
 
 /** Tests all of the operations on all of the levels for a given problem. */
-void test_problem(int m,int n,bool x_prd,bool y_prd,char gs_mode) {
-    rand_prob p(m,n,x_prd,y_prd,gs_mode);
-    tgmg<rand_prob,double,double> mg(p,&p.b[0],&p.z[0]);
+template<class P>
+void test_class(int m,int n,bool x_prd,bool y_prd,char gs_mode) {
+    P p(m,n,x_prd,y_prd,gs_mode);
+    for(int ij=0;ij<p.mn;ij++) {p.z[ij]=rnd();p.b[ij]=rnd();}
+    tgmg<P,double,double> mg(p,p.b,p.z);
     mg.verbose=0;
 
     // Use as many threads as possible, since small grids would not otherwise
@@ -288,7 +342,38 @@ void test_problem(int m,int n,bool x_prd,bool y_prd,char gs_mode) {
     check("stencil requests",p.bad,p,-1);
 }
 
+/** Tests all of the types of problem class. */
+void test_problem(int m,int n,bool x_prd,bool y_prd,char gs_mode) {
+    test_class<full_prob>(m,n,x_prd,y_prd,gs_mode);
+    test_class<nine_prob>(m,n,x_prd,y_prd,gs_mode);
+    test_class<five_prob>(m,n,x_prd,y_prd,gs_mode);
+    test_class<matrix_prob>(m,n,x_prd,y_prd,gs_mode);
+}
+
+/** Tests that the base classes choose the accuracy threshold correctly. It should
+ * be recalculated if the matrix changes, but not if it has been set by the user. */
+void test_accuracy() {
+    matrix_prob p(9,7,false,false,0);
+    tgmg<matrix_prob> mg(p,p.b,p.z);
+    mg.verbose=0;
+    for(int k=0;k<3;k++) {
+        const double large=k==0?50.:1e4;
+        p.a(3,4,0,0)=-large;
+        if(k==2) p.acc=0.25;
+        mg.calculate_rat();
+        const double acc=k==2?0.25:tgmg_accuracy(large,1e4);
+        check("accuracy threshold",fabs(p.acc/acc-1),p,-1);
+    }
+}
+
 int main() {
+
+    // Limit the number of threads. The grids are small, so using more makes the
+    // tests much slower without checking anything different.
+#ifdef _OPENMP
+    if(omp_get_max_threads()>8) omp_set_num_threads(8);
+#endif
+    test_accuracy();
 
     // Test all small grids, and then long thin grids, which become one grid
     // point wide on the coarser levels

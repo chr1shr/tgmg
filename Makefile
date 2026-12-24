@@ -4,8 +4,8 @@ include ../config.mk
 #List of the common source files
 objs=poisson_fd.o poisson_fem.o conj_grad.o mpcg_fem.o vpoiss_fem.o
 src=$(patsubst %.o,%.cc,$(objs))
-tgmg_src=tgmg_config.hh tgmg.hh tgmg.cc tgmg_direct.cc
-execs=pfd_test pfd_time pfem_test pfem_sym vpfem_test mpcg_test
+tgmg_src=tgmg_config.hh tgmg.hh tgmg_problem.hh tgmg.cc tgmg_direct.cc
+execs=pfd_test pfd_time pfem_test pfem_sym vpfem_test mat_test mpcg_test
 tests=op_test
 
 #The direct solver needs LAPACK. If the linking flags for LAPACK are blank, then
@@ -39,6 +39,9 @@ vpfem_test: vpfem_test.cc vpoiss_fem.o
 
 pfem_sym: pfem_sym.cc vpoiss_fem.o
 	$(cxx) $(cflags) -o $@ $^
+
+mat_test: mat_test.cc $(tgmg_src) tgmg_predict.hh
+	$(cxx) $(cflags) -o $@ $<
 
 mpcg_test: mpcg_test.cc conj_grad.o mpcg_fem.o vpoiss_fem.o
 	$(cxx) $(cflags) -o $@ $^

@@ -8,47 +8,10 @@
  * \param[in] alloc_ whether to internally allocate the source and solution arrays.
  * \param[in] (dx,dy) the grid spacings in the x and y directions, respectively. */
 poisson_fem::poisson_fem(int m_,int n_,bool x_prd_,bool y_prd_,bool alloc_,double dx,double dy) :
-    m(m_), n(n_), mn(m*n), x_prd(x_prd_), y_prd(y_prd_), alloc(alloc_),
+    tgmg_nine_point<poisson_fem>(m_,n_,x_prd_,y_prd_,alloc_),
     dydx(dy/dx), dxdy(dx/dy), fm(4./3.*(dxdy+dydx)), fm_inv(1.0/fm),
     fey(fm_inv/3.*(-2*dxdy+dydx)), hey(0.5*fey), fex(fm_inv/3.*(-2*dydx+dxdy)),
-    hex(0.5*fex), fc(-fm_inv/6.*(dxdy+dydx)), acc(tgmg_accuracy(1.,1e4)),
-    z(alloc?new double[mn]:NULL), b(alloc?new double[mn]:NULL) {}
-
-/** The class destructor frees the dynamically allocated memory. */
-poisson_fem::~poisson_fem() {
-    if(alloc) {
-        delete [] b;
-        delete [] z;
-    }
-}
-
-/** Calculates the result of multiplying the matrix A by the solution vector at
- * one grid point. The diagonal term in the matrix A is omitted.
- * \param[in] i the horizontal index of the grid point.
- * \param[in] ij the overall index of the grid point. */
-double poisson_fem::mul_a(int i,int ij) {
-    double *w=z+ij;
-
-    // Interior
-    if(i>0&&i<m-1&&ij>=m&&ij<mn-m)
-        return fc*(w[-m-1]+w[-m+1]+w[m-1]+w[m+1])
-              +fey*(w[-m]+w[m])+fex*(w[-1]+w[1]);
-
-    // Compute memory shifts to the neighbors, taking into account periodicity,
-    // and find which neighbors are present
-    const int sl=i>0?-1:m-1,sr=i<m-1?1:1-m,
-              sd=ij>=m?-m:mn-m,su=ij<mn-m?m:m-mn;
-    const bool l=not_l(i),r=not_r(i),d=not_d(ij),u=not_u(ij);
-    const double ex=d&&u?fex:hex,ey=l&&r?fey:hey;
-
-    // Assemble the terms
-    double ans=0;
-    if(l) ans+=ex*w[sl];
-    if(r) ans+=ex*w[sr];
-    if(d) ans+=ey*w[sd]+fc*((l?w[sd+sl]:0)+(r?w[sd+sr]:0));
-    if(u) ans+=ey*w[su]+fc*((l?w[su+sl]:0)+(r?w[su+sr]:0));
-    return ans;
-}
+    hex(0.5*fex), fc(-fm_inv/6.*(dxdy+dydx)) {}
 
 // Explicit instantiation
 #include "tgmg.cc"

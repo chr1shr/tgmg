@@ -493,6 +493,7 @@ void tgmg<S,V,M>::fmg_pre(int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric
  * the matrix on the coarsest grid is factorized. */
 template<class S,class V,class M>
 void tgmg<S,V,M>::calculate_rat() {
+    tgmg_prepare(&q,nthr_smooth);
     if(ml>0) {
         rat();for(int l=0;l<ml-1;l++) mg[l]->rat();
     }

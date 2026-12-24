@@ -19,11 +19,71 @@ but this includes a wide-range of systems arising in finite-difference and
 finite-element discretizations.
 
 The library is [header-only](https://en.wikipedia.org/wiki/Header-only). To use
-the library, the user must write a problem class that encapsulates all of the
-details of the linear system to be solved. Several examples are provided. This
-documentation assumes that the reader is familiar with the principles behind
-multigrid methods; for an introduction, see the textbooks by Briggs *et al.*
-[2] and Demmel [1].
+the library, the user specifies the linear system to be solved, either by writing
+a short problem class that contains the matrix entries, or by filling in a matrix.
+Several examples are provided. This documentation assumes that the reader is
+familiar with the principles behind multigrid methods; for an introduction, see
+the textbooks by Briggs *et al.* [2] and Demmel [1].
+
+## Quick start
+This complete program solves the Poisson equation -&nabla;&sup2;u=1 on the unit
+square, with u=0 on the boundary:
+```C++
+#include <cstdio>
+#include "tgmg.cc"
+
+// Problem class that specifies the matrix entries
+struct poisson : public tgmg_five_point<poisson> {
+    const double hxx,hyy;
+    poisson(int m,int n) : tgmg_five_point<poisson>(m,n,false,false),
+        hxx((m+1.)*(m+1.)), hyy((n+1.)*(n+1.)) {}
+    double a_cc(int i,int ij) {return 2*(hxx+hyy);}
+    double a_cl(int i,int ij) {return -hxx;}
+    double a_cr(int i,int ij) {return -hxx;}
+    double a_dc(int i,int ij) {return -hyy;}
+    double a_uc(int i,int ij) {return -hyy;}
+};
+
+int main() {
+    const int m=255,n=255;
+    poisson p(m,n);
+
+    // Set the source term. The solution is initially zero.
+    for(int ij=0;ij<m*n;ij++) p.b[ij]=1;
+
+    // Set up the multigrid hierarchy, and solve using V-cycles
+    tgmg<poisson> mg(p,p.b,p.z);
+    mg.setup();
+    mg.solve_v_cycle();
+    printf("Solution at the center: %g\n",p.z[127+m*127]);
+}
+```
+The five functions give the matrix entries that connect each grid point to itself
+(**a_cc**), and to its left, right, lower, and upper neighbors (**a_cl**,
+**a_cr**, **a_dc**, **a_uc**). The grid points on the boundary are not included,
+since the solution is known there. If the program is saved in the **tgmg**
+directory as **quick_start.cc**, then it can be compiled on Linux by typing
+```Shell
+perl tgmg_compile.pl
+g++ -fopenmp -O3 -march=native -o quick_start quick_start.cc
+```
+The first command creates the file **tgmg.cc**, and only needs to be done once.
+
+Alternatively, the matrix entries can be stored, without needing to write a
+class:
+```C++
+    tgmg_matrix<> p(m,n);
+    const double hxx=(m+1.)*(m+1.),hyy=(n+1.)*(n+1.);
+    for(int j=0;j<n;j++) for(int i=0;i<m;i++) {
+        p.a(i,j,0,0)=2*(hxx+hyy);
+        p.a(i,j,-1,0)=p.a(i,j,1,0)=-hxx;
+        p.a(i,j,0,-1)=p.a(i,j,0,1)=-hyy;
+        p.b[i+m*j]=1;
+    }
+    tgmg<tgmg_matrix<> > mg(p,p.b,p.z);
+```
+Both approaches are described in more detail
+[below](#specifying-a-linear-system).
 
 ## Compiling the code examples
 The code is written in C++ and has been tested on Linux, MacOS, and Windows
@@ -80,8 +140,8 @@ a 1025 &times; 1025 grid, and the Poisson equation is discretized using the
 standard [five-point centered-finite difference
 stencil](https://en.wikipedia.org/wiki/Discrete_Laplace_operator) for the
 Laplacian. The corresponding linear system Az=b is specified in the
-**poisson_fd** class, which is described in more detail in the following
-section.
+**poisson_fd** class. Unlike in the quick start example, the grid includes the
+points on the boundary.
 
 The first part of the **pfd_test.cc** program creates a **poisson_fd** class
 called **pfd** with the specified grid size and grid dimensions:
@@ -95,7 +155,9 @@ called **pfd** with the specified grid size and grid dimensions:
 ```
 After this the multigrid solver is created. It is a template that is
 instantiated on three classes: (1) the problem class, (2) the data type for
-entries in A, and (3) the data type for entries in b.
+entries in b and z, and (3) the data type for entries in A. For problem classes
+like this one that use a base class from the library, the two data types can be
+omitted.
 ```C++
     // Initialize the multigrid solver, set the verbosity to maximum, and set
     // up the multigrid hierarchy
@@ -193,26 +255,19 @@ The images below show the source term (left) and the solution (right).
 
 ![Plots of Gaussian source term (left) and solution to the Poisson equation](https://people.seas.harvard.edu/~chr/tgmg/pfdt.png)
 
-## Structure of the problem class
-The linear system in the previous example is specified in the **poisson_fd**
-class, contained in the **poisson_fd.cc** and **poisson_fd.hh** source code
-files. This class contains the following class data members required by TGMG:
+## Specifying a linear system
+There are three ways to specify the linear system. The first two are the
+simplest. All of them work with the same solver.
 
-- **m** and **n**, the grid dimensions,
-- **x_prd** and **y_prd**, boolean values setting the periodicity in the two
-  directions,
-- **gs_mode**, the type of Gauss–Seidel sweep to use in the solver,
-- **acc**, the solution tolerance on square error per grid point,
-- **z**, the solution vector array,
-- **b**, the source vector array.
+|Approach|When to use it|
+|--------|--------------|
+|Use a base class, and write the matrix entries|The entries can be computed quickly from a formula. This needs the least memory, and is usually the fastest.|
+|Fill in a **tgmg_matrix**|The entries are expensive to compute, or are assembled from elements.|
+|Write a complete problem class|The matrix multiplication can be simplified further.|
 
-In addition, the class specifies several functions that describe the linear
-system to be solved. The functions are of the horizontal index **i** and the
-overall grid index **ij** (equal to **i+j&times;m**). The vertical index
-is not given, because it is possible to infer it using simple calculations from
-the other two.
-
-Nine functions set the terms in the linear system:
+### Using a base class
+A problem class can be derived from **tgmg_nine_point**, and must then define nine
+functions for the matrix entries:
 
 |**a_ul(i,ij)**|**a_uc(i,ij)**|**a_ur(i,ij)**|
 |--------------|--------------|--------------|
@@ -220,20 +275,78 @@ Nine functions set the terms in the linear system:
 |**a_dl(i,ij)**|**a_dc(i,ij)**|**a_dr(i,ij)**|
 
 For a given grid point, these functions return the matrix entries corresponding
-to the 3 &times; 3 set of neighboring grid points.
+to the 3 &times; 3 set of neighboring grid points. They are functions of the
+horizontal index **i** and the overall grid index **ij** (equal to
+**i+j&times;m**). The vertical index is not given, because it can be calculated
+from the other two if it is needed.
 
-Two further redundant functions are provided:
+If there are no entries for the diagonal neighbors, then use **tgmg_five_point**,
+where only **a_cl**, **a_cr**, **a_dc**, **a_uc**, and **a_cc** are needed. The
+**poisson_fd** class is an example of this, and the **poisson_fem** class is an
+example that uses **tgmg_nine_point**.
+
+The name of the problem class is given as the first template argument of the base
+class, *e.g.* **struct poisson : public tgmg_five_point&lt;poisson&gt;**. The
+constructor of the base class takes the grid dimensions **m** and **n**, followed
+by the periodicity in the x and y directions. It provides these class members:
+
+- **z** and **b**, the arrays for the solution and the source term, which are
+  initially zero. To use existing arrays, add a fifth argument of **false** to
+  the constructor, and then set **z** and **b** to point to them.
+- **acc**, the threshold on the mean square residual at which to stop. If this is
+  not set, then it is chosen when **setup()** is called, based on the size of the
+  diagonal matrix entries. This assumes that the solution has a typical size of
+  about one. If the solution is much smaller, then set a smaller value.
+- **gs_mode**, the type of Gauss–Seidel sweep to use.
+- **edge(i,ij)**, which returns whether a grid point is on the edge of the grid.
+
+In a periodic direction, the neighbors wrap around to the other side of the grid.
+In a non-periodic direction, any matrix entry that refers to a point outside the
+grid is ignored, and there is no need to set it to zero. This is the same as
+setting the solution to be zero there.
+
+If any of the matrix entries change, then call **setup()** again before solving.
+
+### Filling in a matrix
+The **tgmg_matrix** class stores all of the matrix entries. In the function
+**a(i,j,di,dj)**, the first two arguments are the grid point for the row of the
+matrix, and the second two are the position of the neighbor relative to it, each
+of which can be -1, 0, or 1. The entries are initially zero, and can be set or
+added to. The program **mat_test** uses this to assemble a finite-element problem
+with a coefficient that varies in space.
+
+The class stores ten numbers per grid point. If the matrix is too large for the
+processor's cache, then it can be slower than computing the entries, depending on
+the speed of the memory. For the simple entries in the **poisson_fd** class on a
+1025 &times; 1025 grid, V-cycles took between 1.2 and 2.2 times as long on the
+computers that were tested.
+
+### Writing a complete problem class
+A problem class does not have to use a base class. It must then contain the
+members **m**, **n**, **x_prd**, **y_prd**, **gs_mode**, and **acc**, plus the
+nine functions for the matrix entries. It must also contain two further functions:
 
 - **inv_cc(i,ij,v)** returns the division of the value v by the diagonal entry
   of the linear system at grid point (i,j),
-- **mul_a(i,ij)** returns the result of the matrix multiplication A'x at grid
-  point (i,j), where A' contains all off-diagonal entries in A.
+- **mul_a(i,ij)** returns the result of the matrix multiplication A'z at grid
+  point (i,j), where A' contains all off-diagonal entries in A. It must take into
+  account the edges of the grid and any periodicity.
 
-Both of these functions are frequently called in the Gauss–Seidel sweeps, and
-they are separately specified to increase computational efficiency. The
-**poisson_fd** class contains other members that are specific to the
-finite-difference implementation (*e.g.* hcc, hxx). In general, these problem
-classes can contain many other types of functions and data.
+These are redundant, but they are frequently called in the Gauss–Seidel sweeps,
+and so writing them separately can improve the speed. The **vpoiss_fem** class is
+an example of this, where the terms in the matrix multiplication can be grouped
+together. The two functions can also be added to a class that uses a base class,
+to replace the ones that are provided.
+
+### Data types
+The library works with any data type that supports the basic arithmetic
+operations, and has a **mod_sq** function that returns the square of its size as a
+**double**. The base classes and **tgmg_matrix** use **double** by default, and
+the data types are given as extra template arguments. The first is for the source
+and solution, and the second is for the matrix entries, which can be omitted if it
+is the same. For example, **tgmg_matrix&lt;std::complex&lt;double&gt; &gt;** is for
+a complex linear system, and **tgmg_matrix&lt;vec,mat&gt;** is for a problem with
+several unknowns at each grid point, using custom vector and matrix types.
 
 ## Solving exactly on the coarsest grid
 By default, TGMG applies Gauss–Seidel sweeps on the coarsest grid, which usually
@@ -323,6 +436,10 @@ The program **pfem_test** demonstrates solving a Poisson equation using
 a finite-element discretization based on bilinear equations. It makes use of
 the **poisson_fem** problem class described in **poisson_fem.hh** and
 **poisson_fem.cc**.
+
+The program **mat_test** solves the equation -&nabla;&middot;(c&nabla;u)=f by
+filling in a **tgmg_matrix**. The coefficient c is ten times larger inside a
+circle.
 
 The program **vpfem_test** solves the equation -&nabla;&middot;(c&nabla;u)=f
 where c is a spatially-varying field. Equations like this occur in many

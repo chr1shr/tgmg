@@ -9,17 +9,10 @@
  *                    vertical directions.
  * \param[in] (ax_,bx_) the lower and upper x-coordinate rectangle bounds.
  * \param[in] (ay_,by_) the lower and upper y-coordinate rectangle bounds. */
-poisson_fd::poisson_fd(const int m_,const int n_,const double ax_,const double bx_,const double ay_,const double by_)
-        : m(m_), n(n_), mn(m_*n_), ax(ax_), ay(ay_), dx((bx_-ax)/(m-1)),
-        dy((by_-ay)/(n-1)), hcc(-2/(dx*dx)-2/(dy*dy)), hcc_inv(1./hcc),
-        hxx(1./(dx*dx)), hyy(1./(dy*dy)), acc(tgmg_accuracy(hcc,1e4)),
-        z(new double[mn]), b(new double[mn]) {}
-
-/** The class destructor frees the dynamically allocated memory. */
-poisson_fd::~poisson_fd() {
-    delete [] b;
-    delete [] z;
-}
+poisson_fd::poisson_fd(int m_,int n_,double ax_,double bx_,double ay_,double by_)
+        : tgmg_five_point<poisson_fd>(m_,n_,false,false), ax(ax_), ay(ay_),
+        dx((bx_-ax)/(m-1)), dy((by_-ay)/(n-1)), hcc(-2/(dx*dx)-2/(dy*dy)),
+        hxx(1./(dx*dx)), hyy(1./(dy*dy)) {}
 
 /** Initializes the source term to be a Gaussian.
  * \param[in] (gx,gy) the center of the Gaussian.
