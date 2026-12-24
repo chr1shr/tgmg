@@ -5,7 +5,7 @@ include ../config.mk
 objs=poisson_fd.o poisson_fem.o conj_grad.o mpcg_fem.o vpoiss_fem.o
 src=$(patsubst %.o,%.cc,$(objs))
 tgmg_src=tgmg_config.hh tgmg.hh tgmg_problem.hh tgmg.cc tgmg_direct.cc
-execs=pfd_test pfd_time pfem_test pfem_sym vpfem_test mat_test mpcg_test
+execs=pfd_test pfd_time pfem_test pfem_sym vpfem_test mat_test mpcg_test helm_test
 tests=op_test
 
 #The direct solver needs LAPACK. If the linking flags for LAPACK are blank, then
@@ -45,6 +45,9 @@ mat_test: mat_test.cc $(tgmg_src) tgmg_predict.hh
 
 mpcg_test: mpcg_test.cc conj_grad.o mpcg_fem.o vpoiss_fem.o
 	$(cxx) $(cflags) -o $@ $^
+
+helm_test: helm_test.cc helmholtz.cc helmholtz.hh $(tgmg_src) tgmg_predict.hh
+	$(cxx) $(cflags) $(lp_iflags) -o $@ helm_test.cc helmholtz.cc $(lp_lflags)
 
 op_test: op_test.cc $(tgmg_src) tgmg_predict.hh
 	$(cxx) $(cflags) -o $@ $<

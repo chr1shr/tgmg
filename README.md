@@ -372,9 +372,10 @@ Helmholtz equation &nabla;&sup2;u+k&sup2;u=f on the unit square with k=20, the
 V-cycles diverge when the coarsest grid is 33 &times; 33, but each one reduces the
 error by a factor of about eight when it is 129 &times; 129. If k&sup2; is very
 close to an eigenvalue of -&nabla;&sup2;, then the V-cycles may not converge for
-any practical limit. The factorization becomes expensive on large grids: doubling
-the number of points in each direction makes it take roughly ten to twenty times
-longer.
+any practical limit. Using the V-cycles as a preconditioner usually avoids this
+problem, as shown by the program [**helm_test**](#other-test-problems). The
+factorization becomes expensive on large grids: doubling the number of points in
+each direction makes it take roughly ten to twenty times longer.
 
 To use this feature, compile with the **TGMG_LAPACK** macro defined, and link to
 LAPACK:
@@ -450,6 +451,22 @@ If c has large variations in size over the domain, then V-cycles become
 inefficient. The program **mpcg_test** uses TGMG as a component in the
 multigrid preconditioned conjugate gradient algorithm [7], which gives better
 convergence.
+
+The program **helm_test** solves the Helmholtz equation
+&nabla;&sup2;u+k&sup2;u=f, using the **helmholtz** class described in
+**helmholtz.hh** and **helmholtz.cc**. V-cycles do not usually converge for this
+equation, since the linear system is indefinite. Instead, it is solved with the
+Bi-CGSTAB method, using a V-cycle as the preconditioner. This is an example of a
+problem with complex numbers. The program uses two different preconditioners:
+
+- The first is a shifted Laplacian, where k&sup2; is multiplied by the imaginary
+  unit. V-cycles converge for this modified equation, and Bi-CGSTAB takes about 100
+  iterations.
+- The second is only used if LAPACK is available. It uses the original equation,
+  with an [exact solve on the coarsest grid](#solving-exactly-on-the-coarsest-grid),
+  and takes about 10 iterations. For larger values of k, the coarsest grid needs
+  more points. For example, with k=40 on the unit square, a limit of 4,300 points
+  works well.
 
 ## Applications of the library
 This library has been developed by Chris Rycroft with feedback from the

@@ -6,6 +6,7 @@ tgmg.cc
 *.a
 *~
 direct_test
+helm_test
 mat_test
 mpcg_test
 op_test
@@ -19,4 +20,6 @@ vpfem_test
 sol.*
 src.*
 b.*
+x.real
+x.imag
 z.*
