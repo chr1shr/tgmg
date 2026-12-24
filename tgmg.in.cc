@@ -834,7 +834,6 @@ void tgmg_base<S,V,M>::rat_line(M* tp,unsigned int wy,int ij) {
  * itself. */
 template<class S,class V,class M>
 void tgmg_base<S,V,M>::rat_collapse_x() {
-    printf("X %d %d %d %d\n",m,n,sm,sn);
     for(M *tp=t,*te=t+static_cast<size_t>(10)*sn;tp<te;tp+=10) {
         tp[1]+=*tp+tp[2];*tp=M(0.0);tp[2]=M(0.0);
         tp[4]+=tp[3]+tp[5];tp[9]=1./tp[4];tp[3]=M(0.0);tp[5]=M(0.0);
@@ -847,7 +846,6 @@ void tgmg_base<S,V,M>::rat_collapse_x() {
  * itself. */
 template<class S,class V,class M>
 void tgmg_base<S,V,M>::rat_collapse_y() {
-    printf("Y %d %d %d %d\n",m,n,sm,sn);
     for(M *tp=t,*te=t+static_cast<size_t>(10)*sm;tp<te;tp+=10) {
         tp[3]+=*tp+tp[6];*tp=M(0.0);tp[6]=M(0.0);
         tp[4]+=tp[1]+tp[7];tp[9]=1./tp[4];tp[1]=M(0.0);tp[7]=M(0.0);
