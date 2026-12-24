@@ -19,17 +19,16 @@ int main() {
     int ij,mn=vpf.mn;
     double *b=vpf.b,*z=vpf.z;
 
-    // Set up the source term
-//    for(int i=0;i<mn;i++) {
-//        b[i]=1;
-//    }
+    // Set up the source term. Since the problem uses Neumann boundary
+    // conditions, the source term must sum to zero.
+    for(ij=0;ij<mn;ij++) b[ij]=0.;
     b[32*m+32]=1;
     b[40*m+40]=-1;
 
     // Set the initial guess for the solution
     for(ij=0;ij<mn;ij++) z[ij]=0.;
 
-    // Set a block of the prefactor values to 2
+    // Set a block of the prefactor values to 20
     vpf.set_pre_block(0,m,0,30,20);
 
     // Initialize the multigrid solver, set the verbosity to maximum, and set
