@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstring>
 
 #include "tgmg.hh"
@@ -463,36 +464,34 @@ void tgmg<S,V,M>::fmg_pre(int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric
  *                       resources along with wall clock time. */
 template<class S,class V,class M>
 void tgmg<S,V,M>::tune_threads(double res_factor) {
-    V* temp_z=new V[mn];
-    V* temp_b=new V[mn];
     int nthr[4];
     for(int type=0;type<4;type++) nthr[type]=1;
 
-    for(int l=ml-1;l>=-1;l--) {
+    // Save the solution and source term on the top level, which belong to the
+    // user. The arrays on the coarser levels hold nothing that must be kept.
+    V *temp_z=new V[mn],*temp_b=new V[mn];
+    std::copy(z,z+mn,temp_z);
+    std::copy(b,b+mn,temp_b);
 
-        // Move the solution and the source term to temporary space
-        V* cur_z=l==-1?z:mg[l]->z;
-        V* cur_b=l==-1?b:mg[l]->b;
-        size_t size_z=(l==-1?mn:mg[l]->mn)*sizeof(V);
-        memcpy(temp_z,cur_z,size_z);
-        memcpy(temp_b,cur_b,size_z);
-
-        // The trial sweeps read both of these arrays, and tuning normally
-        // happens during setup, before either has ever been written: on the
-        // coarse levels they hold whatever the allocator handed over.
-        // Timing on indeterminate values is not meaningful, since denormals
-        // and NaNs are slow for reasons that have nothing to do with the
-        // thread count being tested, so clear them first.
-        for(int k=(l==-1?mn:mg[l]->mn)-1;k>=0;k--) cur_z[k]=cur_b[k]=V(0.);
-
-        // Tune all four operations that use this solution array
-        for(int type=0;type<(l==ml-1?2:4);type++)
-            thread_speed_test(l,type,nthr[type],res_factor);
-
-        // Put back the solution and the source term
-        memcpy(cur_z,temp_z,size_z);
-        memcpy(cur_b,temp_b,size_z);
+    // Clear the arrays on every level. Tuning normally happens during setup,
+    // before the coarse arrays have ever been written, and timing on
+    // indeterminate values is not meaningful, since denormals are slow for
+    // reasons that have nothing to do with the number of threads. All levels
+    // are cleared first because interpolation reads from the level below.
+    std::fill(z,z+mn,V(0.));
+    std::fill(b,b+mn,V(0.));
+    for(int l=0;l<ml;l++) {
+        std::fill(mg[l]->z,mg[l]->z+mg[l]->mn,V(0.));
+        std::fill(mg[l]->b,mg[l]->b+mg[l]->mn,V(0.));
     }
+
+    // Tune the operations that use the solution array on each level
+    for(int l=ml-1;l>=-1;l--) for(int type=0;type<(l==ml-1?2:4);type++)
+        thread_speed_test(l,type,nthr[type],res_factor);
+
+    // Put back the solution and the source term
+    std::copy(temp_z,temp_z+mn,z);
+    std::copy(temp_b,temp_b+mn,b);
     delete [] temp_b;
     delete [] temp_z;
 }
