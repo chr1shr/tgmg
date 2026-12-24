@@ -61,21 +61,21 @@ struct vpoiss_fem {
     inline double c_dr(int i,int ij) {return c[ij+(i<m-1?1:1-m)];}
     inline double c_ul(int i,int ij) {return c[ij+(ij<mn-m?m:m-mn)];}
     inline double c_ur(int i,int ij) {return c[ij+(i<m-1?1:1-m)+(ij<mn-m?m:m-mn)];}
-    inline double a_dl(int i,int ij) {return not_d(ij)&&not_l(i)?fc*c_dl(i,ij):0;}
-    inline double a_dr(int i,int ij) {return not_d(ij)&&not_r(i)?fc*c_dr(i,ij):0;}
-    inline double a_ul(int i,int ij) {return not_u(ij)&&not_l(i)?fc*c_ul(i,ij):0;}
-    inline double a_ur(int i,int ij) {return not_u(ij)&&not_r(i)?fc*c_ur(i,ij):0;}
+    inline double a_dl(int i,int ij) {return !pfix[ij]&&not_d(ij)&&not_l(i)?fc*c_dl(i,ij):0;}
+    inline double a_dr(int i,int ij) {return !pfix[ij]&&not_d(ij)&&not_r(i)?fc*c_dr(i,ij):0;}
+    inline double a_ul(int i,int ij) {return !pfix[ij]&&not_u(ij)&&not_l(i)?fc*c_ul(i,ij):0;}
+    inline double a_ur(int i,int ij) {return !pfix[ij]&&not_u(ij)&&not_r(i)?fc*c_ur(i,ij):0;}
     inline double a_dc(int i,int ij) {
-        return not_d(ij)?((not_l(i)?c_dl(i,ij):0)+(not_r(i)?c_dr(i,ij):0))*hey:0;
+        return !pfix[ij]&&not_d(ij)?((not_l(i)?c_dl(i,ij):0)+(not_r(i)?c_dr(i,ij):0))*hey:0;
     }
     inline double a_uc(int i,int ij) {
-        return not_u(ij)?((not_l(i)?c_ul(i,ij):0)+(not_r(i)?c_ur(i,ij):0))*hey:0;
+        return !pfix[ij]&&not_u(ij)?((not_l(i)?c_ul(i,ij):0)+(not_r(i)?c_ur(i,ij):0))*hey:0;
     }
     inline double a_cl(int i,int ij) {
-        return not_l(i)?((not_d(ij)?c_dl(i,ij):0)+(not_u(ij)?c_ul(i,ij):0))*hex:0;
+        return !pfix[ij]&&not_l(i)?((not_d(ij)?c_dl(i,ij):0)+(not_u(ij)?c_ul(i,ij):0))*hex:0;
     }
     inline double a_cr(int i,int ij) {
-        return not_r(i)?((not_d(ij)?c_dr(i,ij):0)+(not_u(ij)?c_ur(i,ij):0))*hex:0;
+        return !pfix[ij]&&not_r(i)?((not_d(ij)?c_dr(i,ij):0)+(not_u(ij)?c_ur(i,ij):0))*hex:0;
     }
     inline double a_cc(int i,int ij) {
         return (not_d(ij)?(not_u(ij)?(not_l(i)?(c_ul(i,ij)+c_dl(i,ij)):0)
