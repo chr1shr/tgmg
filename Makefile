@@ -1,70 +1,59 @@
-#Load the common configuration file
+# Load the common configuration file
 include ../config.mk
 
-#List of the common source files
-objs=poisson_fd.o poisson_fem.o conj_grad.o mpcg_fem.o vpoiss_fem.o
-src=$(patsubst %.o,%.cc,$(objs))
-tgmg_src=tgmg_config.hh tgmg.hh tgmg_problem.hh tgmg.cc tgmg_direct.cc
-execs=pfd_test pfd_time pfem_test pfem_sym vpfem_test mat_test mpcg_test helm_test
-tests=op_test
+# The library is in src. It is header-only, apart from tgmg.cc, which is made by
+# a Perl script. The executables are built in bin.
+lib=src/tgmg.cc
+iflags=-Isrc
+examples=$(addprefix bin/,pfd_test pfd_time pfem_test pfem_sym vpfem_test \
+	 mat_test mpcg_test helm_test)
+tests=bin/op_test
 
-#The direct solver needs LAPACK. If the linking flags for LAPACK are blank, then
-#everything is built without it.
+# The direct solver needs LAPACK. If the linking flags for LAPACK are blank, then
+# everything is built without it.
 ifneq ($(strip $(lp_lflags)),)
 lp_iflags=-DTGMG_LAPACK
-tests+=direct_test
+tests+=bin/direct_test
 endif
 
-#Makefile rules
-all: $(execs) $(tests)
+all: $(examples) $(tests)
 
-lib: $(tgmg_src)
+lib: $(lib)
 
-depend: $(src)
-	$(cxx) $(cflags) -MM $(src) >Makefile.dep
+$(lib): src/tgmg.in.cc src/tgmg_compile.pl
+	perl src/tgmg_compile.pl
 
--include Makefile.dep
+# The problem classes that each example uses
+bin/pfd_test bin/pfd_time: examples/poisson_fd.o
+bin/pfem_test: examples/poisson_fem.o
+bin/pfem_sym bin/vpfem_test: examples/vpoiss_fem.o
+bin/mpcg_test: examples/conj_grad.o examples/mpcg_fem.o examples/vpoiss_fem.o
+bin/helm_test: examples/helmholtz.o
 
-pfd_test: pfd_test.cc poisson_fd.o
-	$(cxx) $(cflags) -o $@ $^
+# The files that can use LAPACK
+examples/helm_test.o examples/helmholtz.o tests/direct_test.o: iflags+=$(lp_iflags)
+bin/helm_test bin/direct_test: lflags=$(lp_lflags)
 
-pfd_time: pfd_time.cc poisson_fd.o
-	$(cxx) $(cflags) -o $@ $^
+$(examples): bin/%: examples/%.o
+	@mkdir -p bin
+	$(cxx) $(cflags) -o $@ $^ $(lflags)
 
-pfem_test: pfem_test.cc poisson_fem.o
-	$(cxx) $(cflags) -o $@ $^
+$(tests): bin/%: tests/%.o
+	@mkdir -p bin
+	$(cxx) $(cflags) -o $@ $^ $(lflags)
 
-vpfem_test: vpfem_test.cc vpoiss_fem.o
-	$(cxx) $(cflags) -o $@ $^
+# When compiling each object file, the compiler also writes a .d file that lists
+# the headers it uses, so that it is rebuilt if any of them change
+%.o: %.cc | $(lib)
+	$(cxx) $(cflags) $(iflags) -MMD -MP -c -o $@ $<
 
-pfem_sym: pfem_sym.cc vpoiss_fem.o
-	$(cxx) $(cflags) -o $@ $^
-
-mat_test: mat_test.cc $(tgmg_src) tgmg_predict.hh
-	$(cxx) $(cflags) -o $@ $<
-
-mpcg_test: mpcg_test.cc conj_grad.o mpcg_fem.o vpoiss_fem.o
-	$(cxx) $(cflags) -o $@ $^
-
-helm_test: helm_test.cc helmholtz.cc helmholtz.hh $(tgmg_src) tgmg_predict.hh
-	$(cxx) $(cflags) $(lp_iflags) -o $@ helm_test.cc helmholtz.cc $(lp_lflags)
-
-op_test: op_test.cc $(tgmg_src) tgmg_predict.hh
-	$(cxx) $(cflags) -o $@ $<
-
-direct_test: direct_test.cc $(tgmg_src) tgmg_predict.hh
-	$(cxx) $(cflags) $(lp_iflags) -o $@ $< $(lp_lflags)
+-include $(wildcard examples/*.d tests/*.d)
 
 check: $(tests)
-	for t in $(tests); do ./$$t || exit 1; done
-
-%.o: %.cc
-	$(cxx) $(cflags) -c $<
-
-tgmg.cc: tgmg.in.cc tgmg_compile.pl
-	perl tgmg_compile.pl
+	for t in $(tests); do $$t || exit 1; done
 
 clean:
-	rm -f $(execs) op_test direct_test $(objs)
+	rm -rf bin
+	rm -f $(lib) $(addsuffix /*.o,examples tests) $(addsuffix /*.d,examples tests)
 
-.PHONY: all check clean lib depend
+.PHONY: all check clean lib

@@ -1,6 +1,10 @@
 #!/usr/bin/perl -w
-open A,"tgmg.in.cc";
-open B,">tgmg.cc";
+use File::Basename;
+
+# Work in the directory containing this script, so that it can be run from anywhere
+chdir dirname(__FILE__) or die "Can't change to the source directory\n";
+open A,"tgmg.in.cc" or die "Can't open tgmg.in.cc\n";
+open B,">tgmg.cc" or die "Can't write tgmg.cc\n";
 
 # Constants needed for the mul_a routine
 @c=("-m-1","-m","1-m","-1","","1","m-1","m","m+1");

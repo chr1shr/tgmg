@@ -1,20 +1,12 @@
-# Generated from tgmg.in.cc by tgmg_compile.pl
-tgmg.cc
+# Generated from src/tgmg.in.cc by src/tgmg_compile.pl
+/src/tgmg.cc
 
 # Build artefacts
+/bin/
 *.o
+*.d
 *.a
 *~
-direct_test
-helm_test
-mat_test
-mpcg_test
-op_test
-pfd_test
-pfd_time
-pfem_sym
-pfem_test
-vpfem_test
 
 # Test output
 sol.*
