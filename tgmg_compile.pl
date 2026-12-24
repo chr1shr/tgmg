@@ -116,7 +116,15 @@ while(<A>) {
         $xyp=~s/^\+//g;
         $str=$xp ne ""?($yp ne ""?"$r+(x_prd?$xp$nl+(y_prd?$yp$nl+$xyp:V(0.0)):(y_prd?$yp:V(0.0)))":"$r$nl+(x_prd?$xp:V(0.0))")
                   :($yp ne ""?"$r$nl+(y_prd?$yp:V(0.0))":$r);
-        $str=~s/\+e\[6/$nl+e[6/ if $a==1 && $b==1;
+
+        # For the interior, put the left neighbor last. In a Gauss-Seidel sweep it
+        # has only just been updated, and this allows the processor to work on
+        # the other terms before it is available.
+        if($a==1 && $b==1) {
+            $str=~s/\+e\[3\]\*f\[-1\]//;
+            $str.="+e[3]*f[-1]";
+            $str=~s/\+e\[6/$nl+e[6/;
+        }
         s/tsub_contrib\(\d,\d\)/$str/;
     } elsif (/^void tgmg_base<S,V,M>::compute_rat_bdry/) {
         rat(1);
