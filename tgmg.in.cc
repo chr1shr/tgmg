@@ -752,7 +752,7 @@ void tgmg_base<S,V,M>::rat() {
     } else {
         if(n==2) {
             rat_line(t,64,0); //HD
-            rat_line(t+10*sm,16,1); //DH
+            rat_line(t+10*sm,16,m); //DH
         } else {
             rat_line(t,128,0); //HR
 #pragma omp parallel for num_threads(nthr_smooth)
