@@ -476,11 +476,11 @@ projects and publications.
 It has been used in a sequence of papers that study bulk metallic glasses
 [8,9,10], a new type of alloy under consideration for a variety of technological
 applications. It has been used in the incompressible reference map technique [5],
-a new numerical method for fluid–structure interaction. In has also been use
+a new numerical method for fluid–structure interaction. It has also been used
 to enforce incompressibility constraints in models of porous media flow [6,11].
 
 ## Contact
-For questions about the code, contact [Chris Rycroft](http://seas.harvard.edu/~chr/).
+For questions about the code, contact [Chris Rycroft](https://people.math.wisc.edu/~chr/).
 
 ## Acknowledgments
 This work has been partially supported by the National Science Foundation under
