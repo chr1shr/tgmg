@@ -116,7 +116,7 @@ class tgmg_base {
         tgmg_base(S &q_,const int m_,const int n_,const bool x_prd_,const bool y_prd_,const char gs_mode_,V* b_,V* z_)
             : m(m_), n(n_), mn(m*n), sm((m_+(x_prd_?1:2))>>1),
             sn((n_+(y_prd_?1:2))>>1), x_prd(x_prd_), y_prd(y_prd_), gs_mode(gs_mode_), mn_inv(1./mn),
-            b(b_), z(z_), q(q_) {
+            b(b_), z(z_), c(NULL), q(q_), t(NULL) {
 #ifdef _OPENMP
 
             // If OpenMP is available, do a heuristic calculation to guess an
@@ -359,7 +359,9 @@ class tgmg : public tgmg_base<S,V,M> {
         /** Sets up the matrix entries on all grids by recursively conjugating
          * with the restriction and interpolation operators. */
         inline void calculate_rat() {
-            rat();for(int l=0;l<ml-1;l++) mg[l]->rat();
+            if(ml>0) {
+                rat();for(int l=0;l<ml-1;l++) mg[l]->rat();
+            }
         }
         void tune_threads(double res_factor=tgmg_default_resource_factor);
         void thread_speed_test(int l,int type,int &nthr,double lam);
