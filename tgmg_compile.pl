@@ -107,7 +107,7 @@ while(<A>) {
         $xp=~s/^\+//g;
         $yp=~s/^\+//g;
         $xyp=~s/^\+//g;
-        $str=$xp ne ""?($yp ne ""?"$r+(x_prd?$xp$nl+(y_prd?$xyp:V(0.0)):(y_prd?$yp:V(0.0)))":"$r$nl+(x_prd?$xp:V(0.0))")
+        $str=$xp ne ""?($yp ne ""?"$r+(x_prd?$xp$nl+(y_prd?$yp$nl+$xyp:V(0.0)):(y_prd?$yp:V(0.0)))":"$r$nl+(x_prd?$xp:V(0.0))")
                   :($yp ne ""?"$r$nl+(y_prd?$yp:V(0.0))":$r);
         $str=~s/\+e\[6/$nl+e[6/ if $a==1 && $b==1;
         s/tsub_contrib\(\d,\d\)/$str/;
