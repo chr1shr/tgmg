@@ -254,10 +254,14 @@ The hierarchy then stops at the first grid that has 300 points or fewer, such as
 within the limit, then a single V-cycle gives the exact solution. The matrix is
 factorized each time that **setup()** or **calculate_rat()** is called.
 
-The coarsest grid must still be fine enough to represent the solution. If the
-V-cycles do not converge, then increasing the limit may help, but for the
-Helmholtz equation with many wavelengths across the grid, V-cycles do not
-converge even with a large limit.
+If the V-cycles do not converge, then try a larger limit. For example, for the
+Helmholtz equation &nabla;&sup2;u+k&sup2;u=f on the unit square with k=20, the
+V-cycles diverge when the coarsest grid is 33 &times; 33, but each one reduces the
+error by a factor of about eight when it is 129 &times; 129. If k&sup2; is very
+close to an eigenvalue of -&nabla;&sup2;, then the V-cycles may not converge for
+any practical limit. The factorization becomes expensive on large grids: doubling
+the number of points in each direction makes it take roughly ten to twenty times
+longer.
 
 To use this feature, compile with the **TGMG_LAPACK** macro defined, and link to
 LAPACK:
