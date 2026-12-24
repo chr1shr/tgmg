@@ -47,8 +47,14 @@ const int tgmg_predict_extra_iters=1;
 
 #ifdef _OPENMP
 #include "omp.h"
-const double tgmg_time_group=omp_get_wtick()*1000;
-const double tgmg_time_max=omp_get_wtick()*3200;
+/** The minimum duration in seconds of each group of timing trials in the thread
+ * tuning. This is a fixed time rather than a multiple of omp_get_wtick(), since
+ * that is 1 us on macOS but 1 ns on Linux, where a multiple of it gives trials
+ * that are too short to be meaningful. */
+const double tgmg_time_group=1e-3;
+/** The minimum total duration in seconds over which to time each choice of
+ * thread number. */
+const double tgmg_time_max=3.2e-3;
 const double tgmg_f_bail_factor=3;
 #endif
 
