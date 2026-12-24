@@ -28,26 +28,26 @@ poisson_fem::~poisson_fem() {
  * \param[in] ij the overall index of the grid point. */
 double poisson_fem::mul_a(int i,int ij) {
     double *w=z+ij;
-    if(ij<m) {
-        if(i==0) {
-            return fc*w[m+1]+hey*w[m]+hex*w[1];
-        } else if (i==m-1) {
-            return fc*w[m-1]+hey*w[m]+hex*w[-1];
-        } else return fc*(w[m-1]+w[m+1])+fey*w[m]+hex*(w[-1]+w[1]);
-    } else if(ij>=mn-m) {
-        if(i==0) {
-            return fc*w[-m+1]+hey*w[-m]+hex*w[1];
-        } else if(i==m-1) {
-            return fc*w[-m-1]+hey*w[-m]+hex*w[-1];
-        } else return fc*(w[-m-1]+w[-m+1])+fey*w[-m]+hex*(w[-1]+w[1]);
-    } else {
-        if(i==0) {
-            return fc*(w[-m+1]+w[m+1])+hey*(w[-m]+w[m])+fex*w[1];
-        } else if(i==m-1) {
-            return fc*(w[-m-1]+w[m-1])+hey*(w[-m]+w[m])+fex*w[-1];
-        } else return fc*(w[-m-1]+w[-m+1]+w[m-1]+w[m+1])
-                      +fey*(w[-m]+w[m])+fex*(w[-1]+w[1]);
-    }
+
+    // Interior
+    if(i>0&&i<m-1&&ij>=m&&ij<mn-m)
+        return fc*(w[-m-1]+w[-m+1]+w[m-1]+w[m+1])
+              +fey*(w[-m]+w[m])+fex*(w[-1]+w[1]);
+
+    // Compute memory shifts to the neighbors, taking into account periodicity,
+    // and find which neighbors are present
+    const int sl=i>0?-1:m-1,sr=i<m-1?1:1-m,
+              sd=ij>=m?-m:mn-m,su=ij<mn-m?m:m-mn;
+    const bool l=not_l(i),r=not_r(i),d=not_d(ij),u=not_u(ij);
+    const double ex=d&&u?fex:hex,ey=l&&r?fey:hey;
+
+    // Assemble the terms
+    double ans=0;
+    if(l) ans+=ex*w[sl];
+    if(r) ans+=ex*w[sr];
+    if(d) ans+=ey*w[sd]+fc*((l?w[sd+sl]:0)+(r?w[sd+sr]:0));
+    if(u) ans+=ey*w[su]+fc*((l?w[su+sl]:0)+(r?w[su+sr]:0));
+    return ans;
 }
 
 // Explicit instantiation
