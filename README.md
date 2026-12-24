@@ -23,7 +23,7 @@ the library, the user must write a problem class that encapsulates all of the
 details of the linear system to be solved. Several examples are provided. This
 documentation assumes that the reader is familiar with the principles behind
 multigrid methods; for an introduction, see the textbooks by Briggs *et al.*
-[1] and Demmel [2].
+[2] and Demmel [1].
 
 ## Compiling the code examples
 The code is written in C++ and has been tested on Linux, MacOS, and Windows
