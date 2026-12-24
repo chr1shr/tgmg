@@ -112,7 +112,7 @@ void tgmg_base<S,V,M>::gauss_seidel_from_zero() {
                 z[j]=q.inv_cc(0,j,b[j]);
                 int ij=j+1;
                 for(int i=1;i<m-1;i++,ij++) z[ij]=q.inv_cc(i,ij,b[ij]-q.a_cl(i,ij)*z[ij-1]);
-                z[ij]=q.inv_cc(m-1,ij,(x_prd?b[ij]-q.a_cr(m-1,ij)*z[ij-m+1]:b[ij])-q.a_cl(m-1,ij)*z[ij-1]);
+                if(m>1) z[ij]=q.inv_cc(m-1,ij,(x_prd?b[ij]-q.a_cr(m-1,ij)*z[ij-m+1]:b[ij])-q.a_cl(m-1,ij)*z[ij-1]);
             }
 #pragma omp for
             for(int j=0;j<je;j+=2*m) {
@@ -605,15 +605,37 @@ void tgmg<S,V,M>::set_threads(int l,int type,int nthr) {
 template<class V,class M>
 V tgmg_level<V,M>::mul_a(int i,int ij) {
     M *e=s+10*ij;V *f=z+ij;
-    return ij<m?(i==0?tsub_contrib(0,0):
+    return ij<m?(m==1||n==1?mul_a_narrow(i,ij):
+                 i==0?tsub_contrib(0,0):
                  i==m-1?tsub_contrib(2,0):
                  tsub_contrib(1,0)):
-       ij>=mn-m?(i==0?tsub_contrib(0,2):
+       ij>=mn-m?(m==1?mul_a_narrow(i,ij):
+                 i==0?tsub_contrib(0,2):
                  i==m-1?tsub_contrib(2,2):
                  tsub_contrib(1,2)):
-                (i==0?tsub_contrib(0,1):
+                (i==0?(m==1?mul_a_narrow(i,ij):
+                 tsub_contrib(0,1)):
                  i==m-1?tsub_contrib(2,1):
                  tsub_contrib(1,1));
+}
+
+/** Calculates the matrix product as in the mul_a routine, for grids that are one
+ * point wide in either direction. The stencil then extends beyond the grid on both
+ * sides at once, which the expressions in mul_a do not allow for.
+ * \param[in] i the horizontal co-ordinate of the grid point to consider.
+ * \param[in] ij the grid point index.
+ * \return The matrix product at the grid point. */
+template<class V,class M>
+V tgmg_level<V,M>::mul_a_narrow(int i,int ij) {
+    const int j=ij/m;
+    M *e=s+10*ij;V ans=V(0.);
+    for(int k=0;k<9;k++) if(k!=4) {
+        int ci=i+k%3-1,cj=j+k/3-1;
+        if(ci<0||ci>=m) {if(!x_prd) continue;ci+=ci<0?m:-m;}
+        if(cj<0||cj>=n) {if(!y_prd) continue;cj+=cj<0?n:-n;}
+        ans+=e[k]*z[ci+m*cj];
+    }
+    return ans;
 }
 
 /** Applies the restriction operation, computing the residual at the current
@@ -738,19 +760,19 @@ void tgmg_base<S,V,M>::rat() {
     if(y_prd) {
         if((n&1)==0) {
             rat_line(t,176,0); //IR
-            if(n>2) {
 #pragma omp parallel for num_threads(nthr_smooth)
-                for(int j=2;j<n;j+=2) rat_line(t+5*sm*j,160,j*m);
-            } else rat_collapse_y();
-        } else if(n==1) rat_line(t,0,0); //HH
+            for(int j=2;j<n;j+=2) rat_line(t+5*sm*j,160,j*m); //RR
+        } else if(n==1) rat_line(t,80,0); //DD
         else {
             rat_line(t,144,0); //DR
 #pragma omp parallel for num_threads(nthr_smooth)
             for(int j=2;j<n-2;j+=2) rat_line(t+5*sm*j,160,j*m); //RR
             rat_line(t+10*sm*(sn-1),96,(n-1)*m); //RD
         }
+        if(sn==1) rat_collapse_y();
     } else {
-        if(n==2) {
+        if(n==1) rat_line(t,0,0); //HH
+        else if(n==2) {
             rat_line(t,64,0); //HD
             rat_line(t+10*sm,16,m); //DH
         } else {
@@ -764,7 +786,7 @@ void tgmg_base<S,V,M>::rat() {
             }
         }
     }
-    if(x_prd&&m==2) rat_collapse_x();
+    if(x_prd&&sm==1) rat_collapse_x();
 }
 
 /** Calculates the elements of the matrix for a horizontal line in the child
@@ -781,7 +803,7 @@ void tgmg_base<S,V,M>::rat_line(M* tp,unsigned int wy,int ij) {
             compute_rat_bdry(tp,wy|11,0,ij);ij+=2; //IR
             if(wy==160) {for(i=2;i<m;i+=2,ij+=2) compute_rat(tp,i,ij);}
             else for(i=2;i<m;i+=2,ij+=2) compute_rat_bdry(tp,wy|10,i,ij); //RR
-        } else if(m==1) compute_rat_bdry(tp,wy,0,ij); //HH
+        } else if(m==1) compute_rat_bdry(tp,wy|5,0,ij); //DD
         else {
             compute_rat_bdry(tp,wy|9,0,ij);ij+=2; //DR
             if(wy==160) {for(i=2;i<m-2;i+=2,ij+=2) compute_rat(tp,i,ij);}
@@ -789,7 +811,8 @@ void tgmg_base<S,V,M>::rat_line(M* tp,unsigned int wy,int ij) {
             compute_rat_bdry(tp,wy|6,i,ij); //RD
         }
     } else {
-        if(m==2) {
+        if(m==1) compute_rat_bdry(tp,wy,0,ij); //HH
+        else if(m==2) {
             compute_rat_bdry(tp,wy|4,0,ij); //HD
             compute_rat_bdry(tp,wy|1,1,ij+1); //DH
         } else {
@@ -805,6 +828,9 @@ void tgmg_base<S,V,M>::rat_line(M* tp,unsigned int wy,int ij) {
     }
 }
 
+/** Combines matrix entries on a child grid that is periodic in x and one point
+ * wide, where the left and right neighbors of a grid point are the grid point
+ * itself. */
 template<class S,class V,class M>
 void tgmg_base<S,V,M>::rat_collapse_x() {
     printf("X %d %d %d %d\n",m,n,sm,sn);
@@ -815,6 +841,9 @@ void tgmg_base<S,V,M>::rat_collapse_x() {
     }
 }
 
+/** Combines matrix entries on a child grid that is periodic in y and one point
+ * high, where the lower and upper neighbors of a grid point are the grid point
+ * itself. */
 template<class S,class V,class M>
 void tgmg_base<S,V,M>::rat_collapse_y() {
     printf("Y %d %d %d %d\n",m,n,sm,sn);

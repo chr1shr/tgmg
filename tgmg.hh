@@ -122,7 +122,7 @@ class tgmg_base {
             // If OpenMP is available, do a heuristic calculation to guess an
             // appropriate number of threads to use on this level
             nthr_max=omp_get_max_threads();
-            if(nthr_max>(n>>1)) nthr_max=n>>1;
+            if(nthr_max>(n>>1)) nthr_max=n>1?n>>1:1;
             nthr_smooth=thread_trunc(mn>>9);
             nthr_r=thread_trunc(mn>>11);
             nthr_t=thread_trunc(mn>>13);
@@ -275,6 +275,7 @@ class tgmg_level : public tgmg_base<tgmg_level<V,M>,V,M> {
         inline M a_ur(int i,int ij) {return s[10*ij+8];}
         inline V inv_cc(int i,int ij,V v) {return s[10*ij+9]*v;}
         V mul_a(int i,int ij);
+        V mul_a_narrow(int i,int ij);
         void print_rat();
         /** Applies Gauss--Seidel sweeps during the first part of the V-cycle,
          * when it is necessary to also set the solution array to zero. If the
