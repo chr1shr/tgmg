@@ -58,10 +58,139 @@ inline F tgmg_accuracy(F typical,F mult=1e4) {
     return acc*acc;
 }
 
+/** \brief Describes how the grid points in one direction are coarsened.
+ *
+ * The points on a level are evenly spaced, apart from an end cell that can have
+ * a different width. In a non-periodic direction this is the cell before the
+ * last point, and in a periodic direction it is the cell that wraps around to
+ * the first point. The coarse grid keeps every other point, starting from the
+ * first, up to its own end cell, which contains zero, one, or two points of this
+ * level. The solution at these points is linearly interpolated according to
+ * their positions. */
+struct tgmg_coarsen {
+    /** The number of points. */
+    const int m;
+    /** The periodicity. */
+    const bool prd;
+    /** The width of the end cell relative to the other cells. */
+    const double r;
+    /** The index of the last point in the regular section, where the coarse grid
+     * keeps every other point and the rest are midway between their neighbors. */
+    int mr;
+    /** Whether there is an end cell after the regular section. */
+    bool end;
+    /** The number of points inside the end cell of the coarse grid. */
+    int k;
+    /** The interpolation weights of the points inside the end cell, for the
+     * coarse point at the far side of it. */
+    double w[2];
+    /** The number of points on the coarse grid. */
+    int sm;
+    /** Chooses how to coarsen the points.
+     * \param[in] m_ the number of points.
+     * \param[in] prd_ the periodicity.
+     * \param[in] r_ the relative width of the end cell. */
+    tgmg_coarsen(int m_,bool prd_,double r_=1.) : m(m_), prd(prd_), r(r_), end(true) {
+
+        // With an even number of cells, the end cell of the coarse grid is made
+        // from two cells. Otherwise it is made from one cell, unless this would
+        // be too narrow, in which case it is made from three.
+        const int cells=prd?m:m-1;
+        k=(cells&1)==0?1:(0.5*r<tgmg_merge_threshold&&cells>=3?2:0);
+        mr=cells-1-k;
+        w[0]=1./(k+r);w[1]=2./(k+r);
+
+        // If the end cell is the same as the others, or if there are no cells,
+        // then treat all of the points as being in the regular section
+        if(!prd&&(cells==0||(k==1&&r==1.))) {mr=m-1;k=0;end=false;}
+        sm=(mr>>1)+(end&&!prd?2:1);
+    }
+    /** Returns the description of the coarse points. */
+    inline tgmg_coarsen next() const {
+        return tgmg_coarsen(sm,prd,end?0.5*(k+r):1.);
+    }
+    /** Returns the index on this level of a coarse point.
+     * \param[in] c the index of the coarse point. */
+    inline int fine(int c) const {return 2*c<=mr?2*c:m-1;}
+    /** Finds the types of the cells on either side of a coarse point, for use in
+     * computing the coarse matrix.
+     * \param[in] c the index of the coarse point.
+     * \return A mask for use with the compute_rat_bdry function, or -1 if one of
+     *         the cells has unequal interpolation weights. */
+    inline int mask(int c) const {
+        const bool mid=k==1&&w[0]==0.5;
+        if(k>0&&!mid&&(2*c>=mr||(prd&&c==0))) return -1;
+        return (c==0?(prd?(mid?3:1):0):(2*c<=mr?2:1))
+              |(2*c<mr?8:(2*c==mr&&end?(mid?8:4):0));
+    }
+    void stencil(int c,struct tgmg_stencil &s) const;
+};
+
+/** \brief The points that are interpolated from a coarse point in one direction,
+ * along with the interpolation weights of their neighbors. */
+struct tgmg_stencil {
+    /** The number of points. */
+    int n;
+    /** The indices of the points. */
+    int p[5];
+    /** The interpolation weights of the points. */
+    double w[5];
+    /** Whether each point's left neighbor, the point itself, and its right
+     * neighbor are present. */
+    bool on[5][3];
+    /** The weights with which each neighbor is interpolated from the coarse
+     * points to the left, at the center, and to the right. */
+    double v[5][3][3];
+    /** Adds a point to the list. */
+    inline void add(int p_,double w_) {p[n]=p_;w[n++]=w_;}
+};
+
+/** Finds the points that are interpolated from a coarse point, along with the
+ * interpolation weights of their neighbors.
+ * \param[in] c the index of the coarse point.
+ * \param[out] s the structure to store the information in. */
+inline void tgmg_coarsen::stencil(int c,tgmg_stencil &s) const {
+    int q;
+
+    // Find the points that are interpolated from the coarse point
+    s.n=0;
+    s.add(fine(c),1.);
+    if(c>0&&2*c<=mr) s.add(2*c-1,0.5);
+    if(2*c<mr) s.add(2*c+1,0.5);
+    if(2*c==mr) for(q=0;q<k;q++) s.add(mr+1+q,1.-w[q]);
+    if(prd?c==0:2*c>mr) for(q=0;q<k;q++) {
+        if(prd&&mr==0) s.w[1+q]+=w[q];
+        else s.add(mr+1+q,w[q]);
+    }
+
+    // Find the interpolation weights of the neighbors of each point
+    for(int l=0;l<s.n;l++) for(int e=0;e<3;e++) {
+        int p=s.p[l]+e-1,o[2];double u[2];
+        s.v[l][e][0]=s.v[l][e][1]=s.v[l][e][2]=0.;
+        if(prd) p=p<0?p+m:(p>=m?p-m:p);
+        if(!(s.on[l][e]=p>=0&&p<m)) continue;
+        if(p<=mr) {
+            o[0]=p>>1;o[1]=o[0]+1;u[1]=p&1?0.5:0.;
+        } else {
+            o[0]=mr>>1;o[1]=prd?0:o[0]+1;u[1]=p-mr<=k?w[p-mr-1]:1.;
+        }
+        u[0]=1.-u[1];
+        for(q=0;q<2;q++) if(u[q]!=0.) {
+            int d=o[q]-c;
+            if(prd) d=d>1?d-sm:(d<-1?d+sm:d);
+            s.v[l][e][d+1]+=u[q];
+        }
+    }
+}
+
 /** \brief Template representing a level of a multigrid hierarchy. */
 template<class S,class V,class M>
 class tgmg_base {
     public:
+        /** The coarsening in the horizontal direction. */
+        const tgmg_coarsen cx;
+        /** The coarsening in the vertical direction. */
+        const tgmg_coarsen cy;
         /** The number of grid points in the horizontal direction. */
         const int m;
         /** The number of grid points in the vertical direction. */
@@ -127,9 +256,9 @@ class tgmg_base {
         inline void lock(int t) {}
         inline void unlock(int t) {}
 #endif
-        tgmg_base(S &q_,const int m_,const int n_,const bool x_prd_,const bool y_prd_,const char gs_mode_,V* b_,V* z_)
-            : m(m_), n(n_), mn(tgmg_grid_points(m_,n_)), sm((m_+(x_prd_?1:2))>>1),
-            sn((n_+(y_prd_?1:2))>>1), x_prd(x_prd_), y_prd(y_prd_), gs_mode(gs_mode_), mn_inv(1./mn),
+        tgmg_base(S &q_,const tgmg_coarsen &cx_,const tgmg_coarsen &cy_,const char gs_mode_,V* b_,V* z_)
+            : cx(cx_), cy(cy_), m(cx.m), n(cy.m), mn(tgmg_grid_points(m,n)), sm(cx.sm), sn(cy.sm),
+            x_prd(cx.prd), y_prd(cy.prd), gs_mode(gs_mode_), mn_inv(1./mn),
             b(b_), z(z_), c(NULL), q(q_), t(NULL) {
 #ifdef _OPENMP
 
@@ -242,8 +371,28 @@ class tgmg_base {
         void r_double_line_add(V* cp,int ij);
         void r_line_set(V* cp,int ij);
         void r_line_add(V* cp,int ij);
-        void r_periodic_line_add(V* cp,int ij);
-        void rat_line(M* tp,unsigned int wy,int ij);
+        void r_split_line(V* cp,V* ce,int ij,double w);
+        void rat_line(M* tp,int j);
+        void rat_point(M*& tp,int i,int j,int wy);
+        void rat_general(M*& tp,int i,int j);
+        /** Returns a matrix entry for a grid point, using the numbering of the
+         * stored matrix entries.
+         * \param[in] k the entry to consider.
+         * \param[in] i the horizontal co-ordinate of the grid point.
+         * \param[in] ij the grid point index. */
+        inline M a_entry(int k,int i,int ij) {
+            switch(k) {
+                case 0: return q.a_dl(i,ij);
+                case 1: return q.a_dc(i,ij);
+                case 2: return q.a_dr(i,ij);
+                case 3: return q.a_cl(i,ij);
+                case 4: return q.a_cc(i,ij);
+                case 5: return q.a_cr(i,ij);
+                case 6: return q.a_ul(i,ij);
+                case 7: return q.a_uc(i,ij);
+                default: return q.a_ur(i,ij);
+            }
+        }
         void compute_rat(M*& tp,int i,int ij);
         void compute_rat_bdry(M*& tp,unsigned int w,int i,int ij);
 };
@@ -271,14 +420,18 @@ class tgmg_level : public tgmg_base<tgmg_level<V,M>,V,M> {
         M* const s;
         /** A pointer to the solution array on the parent grid. */
         V* y;
+        /** The horizontal coarsening of the parent grid. */
+        const tgmg_coarsen ux;
+        /** The vertical coarsening of the parent grid. */
+        const tgmg_coarsen uy;
         /** The number of horizontal grid points of the parent grid. */
         const int um;
         /** The number of vertical grid points of the parent grid. */
         const int un;
         using tgmg_base<tgmg_level<V,M>,V,M>::gs_mode;
-        tgmg_level(int m_,int n_,bool x_prd_,bool y_prd_,char gs_mode_,V* y_,int um_,int un_)
-            : tgmg_base<tgmg_level<V,M>,V,M>(*this,m_,n_,x_prd_,y_prd_,gs_mode_,new V[m_*n_],new V[m_*n_]),
-            s(new M[static_cast<size_t>(10)*m_*n_]), y(y_), um(um_), un(un_) {}
+        tgmg_level(const tgmg_coarsen &ux_,const tgmg_coarsen &uy_,char gs_mode_,V* y_)
+            : tgmg_base<tgmg_level<V,M>,V,M>(*this,ux_.next(),uy_.next(),gs_mode_,new V[ux_.sm*uy_.sm],new V[ux_.sm*uy_.sm]),
+            s(new M[static_cast<size_t>(10)*ux_.sm*uy_.sm]), y(y_), ux(ux_), uy(uy_), um(ux.m), un(uy.m) {}
         /** The class destructor clears the dynamically allocated
          * arrays for the solution, source terms, and matrix entries on
          * this level. */
@@ -317,7 +470,9 @@ class tgmg_level : public tgmg_base<tgmg_level<V,M>,V,M> {
             }
         }
     private:
+        void t_double_line(V *yp,V *zp);
         void t_line(V *yp,V *zp);
+        void t_line_blend(V *yp,V *zp,V *zq,double w);
 };
 
 /** \brief Template representing the top level of a multigrid hierarchy. */
@@ -384,13 +539,7 @@ class tgmg : public tgmg_base<S,V,M> {
             }
 #endif
         }
-        /** Sets up the matrix entries on all grids by recursively conjugating
-         * with the restriction and interpolation operators. */
-        inline void calculate_rat() {
-            if(ml>0) {
-                rat();for(int l=0;l<ml-1;l++) mg[l]->rat();
-            }
-        }
+        void calculate_rat();
         void tune_threads(double res_factor=tgmg_default_resource_factor);
         void thread_speed_test(int l,int type,int &nthr,double lam);
         bool solve(int type,int per_loop,int max_loops,double omega=1,int cyc_down=1,int cyc_up=1,int hcyc_bottom=10);

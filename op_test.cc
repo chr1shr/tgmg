@@ -112,17 +112,44 @@ dmat dense(C &c,int m,int n,bool x_prd,bool y_prd) {
     return D;
 }
 
-/** Assembles the interpolation matrix in one direction. */
-dmat interp(int m,bool prd) {
-    int sm=(m+(prd?1:2))>>1;
-    dmat T(m,dvec(sm,0.));
-    for(int i=0;i<m;i++) {
-        if(!prd&&(m&1)==0&&i==m-1) T[i][sm-1]=1;
-        else if(i&1) {T[i][i>>1]+=0.5;T[i][((i>>1)+1)%sm]+=0.5;}
-        else T[i][i>>1]=1;
+/** The positions of the grid points in one direction. */
+struct axis {
+    /** The spacing between points, apart from in the end cell. */
+    double h;
+    /** The position of the end of the grid. In a periodic direction this is the
+     * image of the first point, and otherwise it is the last point. */
+    double len;
+    const bool prd;
+    dvec x;
+    axis(int m,bool prd_) : h(1.), len(prd_?m:m-1), prd(prd_), x(m) {
+        for(int i=0;i<m;i++) x[i]=i;
     }
-    return T;
-}
+    /** Coarsens the points, and assembles the interpolation matrix from their
+     * positions. */
+    dmat coarsen() {
+        dvec X;
+        int i,k,m=x.size();
+
+        // Keep every other point, and the end point if it isn't periodic. If
+        // this makes the end cell too narrow, then remove the point before it.
+        for(i=0;i<m;i+=2) X.push_back(x[i]);
+        if(!prd&&(m&1)==0) X.push_back(x[m-1]);
+        int last=X.size()-(prd?1:2);
+        if(last>0&&len-X[last]<tgmg_merge_threshold*2.*h) X.erase(X.begin()+last);
+
+        // Linearly interpolate between the coarse points on either side
+        const int sm=X.size();
+        dmat T(m,dvec(sm,0.));
+        for(i=0;i<m;i++) {
+            for(k=0;k<sm-1&&X[k+1]<=x[i];k++) {}
+            if(X[k]==x[i]) {T[i][k]=1.;continue;}
+            const double r=k==sm-1?len:X[k+1],w=(x[i]-X[k])/(r-X[k]);
+            T[i][k]+=1-w;T[i][(k+1)%sm]+=w;
+        }
+        x=X;h*=2.;
+        return T;
+    }
+};
 
 /** Applies one Gauss-Seidel sweep with a dense matrix.
  * \param[in] D the matrix.
@@ -224,14 +251,18 @@ void test_problem(int m,int n,bool x_prd,bool y_prd,char gs_mode) {
 
     dmat D=dense(p,m,n,x_prd,y_prd);
     test_smoothers(mg,D,p,-1);
+    axis ax(m,x_prd),ay(n,y_prd);
     for(int l=0;l<mg.ml;l++) {
         tgmg_level<double,double> &h=*mg.mg[l];
         const int mf=l==0?m:mg.mg[l-1]->m,nf=l==0?n:mg.mg[l-1]->n,mnf=mf*nf;
         int i,j,k;
 
         // Assemble the interpolation matrix, and conjugate the finer matrix
-        dmat Tx=interp(mf,x_prd),Ty=interp(nf,y_prd),T(mnf,dvec(h.mn)),
+        dmat Tx=ax.coarsen(),Ty=ay.coarsen(),T(mnf,dvec(h.mn)),
              DT(mnf,dvec(h.mn,0.)),C(h.mn,dvec(h.mn,0.));
+        const bool same=int(ax.x.size())==h.m&&int(ay.x.size())==h.n;
+        check("coarse grid size",same?0:1,p,l);
+        if(!same) return;
         for(i=0;i<mnf;i++) for(k=0;k<h.mn;k++) T[i][k]=Tx[i%mf][k%h.m]*Ty[i/mf][k/h.m];
         for(i=0;i<mnf;i++) for(j=0;j<mnf;j++) if(D[i][j]!=0)
             for(k=0;k<h.mn;k++) DT[i][k]+=D[i][j]*T[j][k];
@@ -270,6 +301,10 @@ int main() {
             test_problem(m,n,x_prd,y_prd,gs_mode);
             test_problem(n,m,x_prd,y_prd,gs_mode);
         }
+
+        // Test some larger grids with more levels, where uneven cells at the end
+        // of the grid are coarsened several times
+        for(m=13;m<=40;m++) test_problem(m,53-m,x_prd,y_prd,gs_mode);
     }
     printf("%d tests, %d failures\n",tests,fails);
     return fails==0?0:1;

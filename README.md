@@ -145,14 +145,21 @@ Iteration 8, residual 1.95001e-18
 8 iters, res 0.0468185->1.95001e-18, 2.04755 digits per iter
 ```
 The first few lines describe the hierarchy of coarser grids that TGMG has
-created. The grids are recursively constructed, with an m &times; n grid being
-coarsened to &lfloor;(m+1)/2&rfloor; &times; &lfloor;(n+1)/2&rfloor; grid.
+created. Each grid is made from the previous one by keeping every other grid
+point in each direction, along with the end points if the grid is not periodic.
 For non-periodic grids, using problem dimensions of 2<sup>k</sup>+1 gives a
 convenient implementation [2], since every grid in the hierarchy has an odd
-number of points. Restriction on an odd grid size works simply since coarsening
-works by removing every other grid point (while retaining the end points).
-However, TGMG can also coarsen grid dimensions with even sizes, allowing it to
-work on any grid.
+number of points, so that the points that are kept are evenly spaced. For
+periodic grids, dimensions of 2<sup>k</sup> have the same property.
+
+TGMG can also coarsen grids of any other size. The last cell on the coarser grid
+is then narrower than the others, and the interpolation accounts for this by
+using the positions of the grid points. A very narrow cell would slow down the
+convergence, and therefore if its width would be less than 0.3 times that of the
+others, it is merged into the neighboring cell. This threshold is set by
+**tgmg_merge_threshold** in **tgmg_config.hh**. With this approach, the number
+of V-cycles needed for a smooth problem like this one is almost the same for all
+grid sizes.
 
 The numbers in the curly brackets correspond to the threads that TGMG has
 chosen to perform the different operations on that grid. The four numbers

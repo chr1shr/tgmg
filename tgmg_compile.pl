@@ -39,7 +39,7 @@ $restrict_double=<<EOF;
     ci=0.5*res(0,ij+m);
     cp[sm]===ci;*cp===res(0,ij)+ci;
     int i=1;ij++;
-    while(i<m-1) {
+    while(i<cx.mr) {
         ci=0.5*res(i,ij);ci2=0.25*res(i,ij+m);
         cp[sm]+=ci2;*(cp++)+=ci+ci2;
         i++;ij++;
@@ -47,14 +47,18 @@ $restrict_double=<<EOF;
         *cp===res(i,ij)+ci+ci2;
         i++;ij++;
     }
-    if(i==m-1) {
-        if(x_prd) {
-            ci=0.5*res(i,ij);ci2=0.25*res(i,ij+m);
-            cp[sm]+=ci2;*cp+=ci+ci2;
-            cp[1]+=ci2;cp[1-sm]+=ci+ci2;
-        } else {
-            cp++;ci=0.5*res(i,ij+m);
-            *cp===res(i,ij)+ci;cp[sm]===ci;
+    if(cx.end) {
+        V *ce=x_prd?cp+(1-sm):cp+1;
+        if(!x_prd) {
+            const int il=ij+(m-1-i);
+            ci=0.5*res(m-1,il+m);
+            ce[sm]===ci;*ce===res(m-1,il)+ci;
+        }
+        for(int k=0;k<cx.k;k++,i++,ij++) {
+            const double w=cx.w[k],wc=1.-w;
+            ci2=0.5*res(i,ij+m);ci=res(i,ij)+ci2;
+            *cp+=wc*ci;cp[sm]+=wc*ci2;
+            *ce+=w*ci;ce[sm]+=w*ci2;
         }
     }
 }
@@ -65,13 +69,16 @@ $restrict_single=<<EOF;
     V ci=res(0,ij);
     *cp===ci;
     int i=1;ij++;
-    while(i<m-1) {
+    while(i<cx.mr) {
         ci=0.5*res(i,ij);*cp+=ci;cp++;i++;ij++;
         ci+=res(i,ij);*cp===ci;i++;ij++;
     }
-    if(i==m-1) {
-        if(x_prd) {ci=0.5*res(i,ij);*cp+=ci;cp[1-sm]+=ci;}
-        else {cp++;ci=res(i,ij);*cp===ci;}
+    if(cx.end) {
+        V *ce=x_prd?cp+(1-sm):cp+1;
+        if(!x_prd) {ci=res(m-1,ij+(m-1-i));*ce===ci;}
+        for(int k=0;k<cx.k;k++,i++,ij++) {
+            ci=res(i,ij);*cp+=(1.-cx.w[k])*ci;*ce+=cx.w[k]*ci;
+        }
     }
 }
 EOF
@@ -129,17 +136,6 @@ while(<A>) {
 
         $_=$restrict_single;
         $set?s/===/=/g:s/===/+=/g;
-    } elsif (/^void tgmg_base<S,V,M>::r_periodic_line_add/) {
-        s/;$/ {/;
-        print B;
-        print B "    const int sd=sm*(1-sn);\n";
-
-        $_=$restrict_single;
-        s/0.5\*res\(i,ij\)/0.25*res(i,ij)/g;
-        s/=res\((.),ij\)/=0.5*res($1,ij)/g;
-        s/===/+=/g;
-        s/\*cp\+=ci/*cp+=ci;cp[sd]+=ci/g;
-        s/cp\[1-sm\]\+=ci/cp[1-sm]+=ci;*c+=ci/g;
     }
     print B;
 }

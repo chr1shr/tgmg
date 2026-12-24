@@ -22,6 +22,11 @@ const int max_fmg_loops=1000;
 /** The number of grid points at which to stop introducing coarser grids. */
 const int tgmg_grid_min=10;
 
+/** If a grid direction does not divide evenly then the end cell on the coarser
+ * grid is narrower than the others. When its width relative to the other cells
+ * would be below this threshold, it is merged into the neighboring cell. */
+const double tgmg_merge_threshold=0.3;
+
 /** The default initial number of V-cycles to use when solving the multigrid
  * problem. */
 const int tgmg_predict_init=8;

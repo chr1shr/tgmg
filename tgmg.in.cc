@@ -9,9 +9,10 @@
  * \param[in] b_ a pointer to the source array.
  * \param[in] z_ a pointer to the solution array. */
 template<class S,class V,class M>
-tgmg<S,V,M>::tgmg(S &q_,V* b_,V* z_) : tgmg_base<S,V,M>(q_,q_.m,q_.n,q_.x_prd,q_.y_prd,q_.gs_mode,b_,z_), ml(0),
+tgmg<S,V,M>::tgmg(S &q_,V* b_,V* z_) : tgmg_base<S,V,M>(q_,tgmg_coarsen(q_.m,q_.x_prd),tgmg_coarsen(q_.n,q_.y_prd),q_.gs_mode,b_,z_), ml(0),
     verbose(1), conv_rate(std::numeric_limits<double>::max()), next_tune_time(-1.) {
-    int am=sm,an=sn,um=m,un=n;
+    int am=sm,an=sn;
+    const tgmg_coarsen *ux=&this->cx,*uy=&this->cy;
     V* y=z_;
 
     // Set up the multigrid hierarchy
@@ -20,9 +21,9 @@ tgmg<S,V,M>::tgmg(S &q_,V* b_,V* z_) : tgmg_base<S,V,M>(q_,q_.m,q_.n,q_.x_prd,q_
             fputs("Maximum levels exceeded\n",stderr);
             exit(TGMGPP_ERROR);
         }
-        mg[ml]=new tgmg_level<V,M>(am,an,x_prd,y_prd,this->gs_mode,y,um,un);
-        um=am;am=mg[ml]->sm;
-        un=an;an=mg[ml]->sn;
+        mg[ml]=new tgmg_level<V,M>(*ux,*uy,this->gs_mode,y);
+        ux=&mg[ml]->cx;am=ux->sm;
+        uy=&mg[ml]->cy;an=uy->sm;
         (ml==0?c:mg[ml-1]->c)=mg[ml]->b;
         (ml==0?t:mg[ml-1]->t)=mg[ml]->s;
         y=mg[ml]->z;
@@ -459,6 +460,15 @@ void tgmg<S,V,M>::fmg_pre(int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric
     up_gs_iterations(cyc_up,symmetric);
 }
 
+/** Sets up the matrix entries on all grids by recursively conjugating with the
+ * restriction and interpolation operators. */
+template<class S,class V,class M>
+void tgmg<S,V,M>::calculate_rat() {
+    if(ml>0) {
+        rat();for(int l=0;l<ml-1;l++) mg[l]->rat();
+    }
+}
+
 /** Tunes the number of threads used in the multigrid hierarchy by performing timing tests.
  * \param[in] res_factor the factor by which to weight total consumed system
  *                       resources along with wall clock time. */
@@ -641,57 +651,47 @@ V tgmg_level<V,M>::mul_a_narrow(int i,int ij) {
  * to the solution on the parent grid. */
 template<class V,class M>
 void tgmg_level<V,M>::apply_t() {
+    const int nr=uy.mr>>1;
 
-    // Deal with the bulk of the grid
+    // Deal with the pairs of lines in the regular section of the grid
 #pragma omp parallel for num_threads(nthr_t)
-    for(int j=0;j<n-(y_prd||(un&1)?1:2);j++) {
-        V *yp=y+((j*um)<<1),*zp=z+j*m,*ze=zp+(m-(x_prd||(um&1)?1:2)),zi,zi2;
-        while(zp<ze) {
-            *yp+=*zp;zi=*zp+zp[m];
-            yp[um]+=0.5*zi;yp++;
-            zi2=*(zp++);zi+=*zp+zp[m];
-            zi2+=*zp;
-            *yp+=0.5*zi2;yp[um]+=0.25*zi;yp++;
-        }
-        *yp+=*zp;yp[um]+=0.5*(*zp+zp[m]);
-        if(!(um&1)) {
-            yp++;
-            if(x_prd) {
-                zi=*zp+zp[1-m];
-                *yp+=0.5*zi;yp[um]+=0.25*(zi+zp[m]+zp[1]);
-            } else {
-                zp++;
-                *yp+=*zp;yp[um]+=0.5*(*zp+zp[m]);
-            }
-        }
-    }
+    for(int j=0;j<nr;j++) t_double_line(y+((j*um)<<1),z+j*m);
 
-    // Deal with the final line of the grid
-    if(un&1) t_line(y+um*(un-1),z+m*(n-1));
-    else {
-        V *yp=y+um*(un-1),*zp=z+m*(n-1);
-        if(y_prd) {
-            t_line(yp-um,zp);
-            V *ze=zp+(m-(x_prd||(um&1)?1:2)),zi;
-            while(zp<ze) {
-                zi=*zp+zp[m-mn];
-                *(yp++)+=0.5*zi;zp++;
-                *yp+=0.25*(zi+*zp+zp[m-mn]);yp++;
-            }
-            *yp+=0.5*(*zp+zp[m-mn]);
-            if(!(um&1)) {
-                yp++;
-                if(x_prd) {
-                    *yp+=0.25*(*zp+zp[1-m]+zp[m-mn]+*z);
-                } else {
-                    zp++;
-                    *yp+=0.5*(*zp+zp[m-mn]);
-                }
-            }
-        } else {
-            t_line(yp-um,zp-m);
-            t_line(yp,zp);
+    // Deal with the final line in the regular section, and any lines after it
+    V *zp=z+nr*m,*yp=y+uy.mr*um;
+    t_line(yp,zp);
+    if(uy.end) {
+        V *zq=y_prd?z:zp+m;
+        for(int k=0;k<uy.k;k++) t_line_blend(yp+=um,zp,zq,uy.w[k]);
+        if(!y_prd) t_line(yp+um,zq);
+    }
+}
+
+/** Interpolates a pair of lines from the current grid to the parent grid. The
+ * first coincides with a line on the current grid, and the second is midway
+ * between that line and the next.
+ * \param[in] yp a pointer to the start of the first line of the parent grid.
+ * \param[in] zp a pointer to the start of the line of the current grid. */
+template<class V,class M>
+void tgmg_level<V,M>::t_double_line(V *yp,V *zp) {
+    V *ze=zp+(ux.mr>>1),zi,zi2;
+    while(zp<ze) {
+        *yp+=*zp;zi=*zp+zp[m];
+        yp[um]+=0.5*zi;yp++;
+        zi2=*(zp++);zi+=*zp+zp[m];
+        zi2+=*zp;
+        *yp+=0.5*zi2;yp[um]+=0.25*zi;yp++;
+    }
+    zi=*zp+zp[m];
+    *yp+=*zp;yp[um]+=0.5*zi;
+    if(ux.end) {
+        V *zq=x_prd?zp+(1-m):zp+1;
+        zi2=*zq+zq[m];
+        for(int k=0;k<ux.k;k++) {
+            const double w=ux.w[k],wc=1.-w;yp++;
+            *yp+=wc*(*zp)+w*(*zq);yp[um]+=0.5*(wc*zi+w*zi2);
         }
+        if(!x_prd) {yp++;*yp+=*zq;yp[um]+=0.5*zi2;}
     }
 }
 
@@ -699,41 +699,72 @@ void tgmg_level<V,M>::apply_t() {
  * \param[in] yp a pointer to the start of the line of the parent grid.
  * \param[in] zp a pointer to the start of the line of the current grid. */
 template<class V,class M>
-void tgmg_level<V,M>::t_line(V *yp,V* zp) {
-    V *ze=zp+(m-(x_prd||(um&1)?1:2)),zi;
+void tgmg_level<V,M>::t_line(V *yp,V *zp) {
+    V *ze=zp+(ux.mr>>1),zi;
     while(zp<ze) {
         *(yp++)+=*zp;
         zi=*(zp++);
         *(yp++)+=0.5*(zi+*zp);
     }
     *yp+=*zp;
-    if(!(um&1)) yp[1]+=x_prd?0.5*(*zp+zp[1-m]):zp[1];
+    if(ux.end) {
+        V *zq=x_prd?zp+(1-m):zp+1;
+        for(int k=0;k<ux.k;k++) *(++yp)+=(1.-ux.w[k])*(*zp)+ux.w[k]*(*zq);
+        if(!x_prd) *(++yp)+=*zq;
+    }
+}
+
+/** Interpolates a single line on the parent grid that is between two lines on
+ * the current grid.
+ * \param[in] yp a pointer to the start of the line of the parent grid.
+ * \param[in] (zp,zq) pointers to the start of the lines of the current grid.
+ * \param[in] w the interpolation weight to apply to the second line. */
+template<class V,class M>
+void tgmg_level<V,M>::t_line_blend(V *yp,V *zp,V *zq,double w) {
+    const double wc=1.-w;
+    V *ze=zp+(ux.mr>>1),u=wc*(*zp)+w*(*zq),v;
+    while(zp<ze) {
+        zp++;zq++;
+        v=wc*(*zp)+w*(*zq);
+        *(yp++)+=u;
+        *(yp++)+=0.5*(u+v);
+        u=v;
+    }
+    *yp+=u;
+    if(ux.end) {
+        const int d=x_prd?1-m:1;
+        v=wc*zp[d]+w*zq[d];
+        for(int k=0;k<ux.k;k++) *(++yp)+=(1.-ux.w[k])*u+ux.w[k]*v;
+        if(!x_prd) *(++yp)+=v;
+    }
 }
 
 /** Calculates the residual at the current level and restricts it to the child
  * grid. */
 template<class S,class V,class M>
 void tgmg_base<S,V,M>::apply_r() {
+    const int nr=cy.mr>>1;
 
     // Handle the first bulk pass where the residuals are set into the child
     // array
 #pragma omp parallel for num_threads(nthr_r)
-    for(int j=0;j<n-2;j+=4) r_double_line_set(c+sm*(j>>1),j*m);
+    for(int j=0;j<cy.mr;j+=4) r_double_line_set(c+sm*(j>>1),j*m);
 
-    // Handle the boundary lines, taking into account periodicity if necessary
-    V *cp=c+((n-1)>>1)*sm;
-    int ij=m*((n-1)&~1);
-    if((y_prd||(n&1)?sn:sn-1)&1) r_line_set(cp,ij);else r_line_add(cp,ij);
-    if((n&1)==0) {
-        ij+=m;
-        if(y_prd) r_periodic_line_add(cp,ij);
-        else r_line_set(cp+sm,ij);
+    // Handle the final line in the regular section of the grid, and any lines
+    // after it
+    V *cp=c+nr*sm;
+    int ij=cy.mr*m;
+    if(nr&1) r_line_add(cp,ij);else r_line_set(cp,ij);
+    if(cy.end) {
+        V *ce=y_prd?c:cp+sm;
+        if(!y_prd) r_line_set(ce,(n-1)*m);
+        for(int k=0;k<cy.k;k++) r_split_line(cp,ce,ij+=m,cy.w[k]);
     }
 
     // Handle the second bulk pass where the residuals are added to the
     // existing values in the child array
 #pragma omp parallel for num_threads(nthr_r)
-    for(int j=2;j<n-2;j+=4) r_double_line_add(c+sm*(j>>1),j*m);
+    for(int j=2;j<cy.mr;j+=4) r_double_line_add(c+sm*(j>>1),j*m);
 }
 
 template<class S,class V,class M>
@@ -748,83 +779,107 @@ void tgmg_base<S,V,M>::r_line_set(V* cp,int ij);
 template<class S,class V,class M>
 void tgmg_base<S,V,M>::r_line_add(V* cp,int ij);
 
+/** Restricts the residuals on a single line, dividing them between two lines on
+ * the child grid.
+ * \param[in] (cp,ce) pointers to the start of the lines on the child grid.
+ * \param[in] ij the grid point index of the start of the line.
+ * \param[in] w the weight to apply to the second line. */
 template<class S,class V,class M>
-void tgmg_base<S,V,M>::r_periodic_line_add(V* cp,int ij);
+void tgmg_base<S,V,M>::r_split_line(V* cp,V* ce,int ij,double w) {
+    const double wc=1.-w;
+    int i=0;
+    V ci=res(i++,ij++),cj;
+    while(i<cx.mr) {
+        cj=0.5*res(i++,ij++);ci+=cj;
+        *(cp++)+=wc*ci;*(ce++)+=w*ci;
+        ci=cj+res(i++,ij++);
+    }
+    if(cx.end) {
+        const int d=x_prd?1-sm:1;
+        V cl=x_prd?V(0.):res(m-1,ij+(m-1-i));
+        for(int k=0;k<cx.k;k++) {
+            cj=res(i++,ij++);
+            ci+=(1.-cx.w[k])*cj;cl+=cx.w[k]*cj;
+        }
+        cp[d]+=wc*cl;ce[d]+=w*cl;
+    }
+    *cp+=wc*ci;*ce+=w*ci;
+}
 
 /** Calculates the matrix entries on the child grid by conjugating the matrix
  * entries on this grid by the restriction and interpolation operators. */
 template<class S,class V,class M>
 void tgmg_base<S,V,M>::rat() {
-    const size_t sm5=static_cast<size_t>(5)*sm;
-    if(y_prd) {
-        if((n&1)==0) {
-            rat_line(t,176,0); //IR
 #pragma omp parallel for num_threads(nthr_smooth)
-            for(int j=2;j<n;j+=2) rat_line(t+sm5*j,160,j*m); //RR
-        } else if(n==1) rat_line(t,80,0); //DD
-        else {
-            rat_line(t,144,0); //DR
-#pragma omp parallel for num_threads(nthr_smooth)
-            for(int j=2;j<n-2;j+=2) rat_line(t+sm5*j,160,j*m); //RR
-            rat_line(t+sm5*(2*(sn-1)),96,(n-1)*m); //RD
-        }
-        if(sn==1) rat_collapse_y();
-    } else {
-        if(n==1) rat_line(t,0,0); //HH
-        else if(n==2) {
-            rat_line(t,64,0); //HD
-            rat_line(t+sm5*2,16,m); //DH
-        } else {
-            rat_line(t,128,0); //HR
-#pragma omp parallel for num_threads(nthr_smooth)
-            for(int j=2;j<n-2;j+=2) rat_line(t+sm5*j,160,j*m); //RR
-            if(n&1) rat_line(t+sm5*(2*(sn-1)),32,(n-1)*m); //RH
-            else {
-                rat_line(t+sm5*(2*(sn-2)),96,(n-2)*m); //RD
-                rat_line(t+sm5*(2*(sn-1)),16,(n-1)*m); //DH
-            }
-        }
-    }
+    for(int j=0;j<sn;j++) rat_line(t+static_cast<size_t>(10)*sm*j,j);
+
+    if(y_prd&&sn==1) rat_collapse_y();
     if(x_prd&&sm==1) rat_collapse_x();
 }
 
 /** Calculates the elements of the matrix for a horizontal line in the child
  * grid, by conjugating with the restriction and interpolation operators.
  * \param[in] tp the memory location to start storing the matrix elements at.
- * \param[in] wy a mask giving the boundary information in the y direction.
- * \param[in] ij the grid point index of the first point in the line to
- *               consider. */
+ * \param[in] j the index of the line in the child grid. */
 template<class S,class V,class M>
-void tgmg_base<S,V,M>::rat_line(M* tp,unsigned int wy,int ij) {
-    int i;
-    if(x_prd) {
-        if((m&1)==0) {
-            compute_rat_bdry(tp,wy|11,0,ij);ij+=2; //IR
-            if(wy==160) {for(i=2;i<m;i+=2,ij+=2) compute_rat(tp,i,ij);}
-            else for(i=2;i<m;i+=2,ij+=2) compute_rat_bdry(tp,wy|10,i,ij); //RR
-        } else if(m==1) compute_rat_bdry(tp,wy|5,0,ij); //DD
-        else {
-            compute_rat_bdry(tp,wy|9,0,ij);ij+=2; //DR
-            if(wy==160) {for(i=2;i<m-2;i+=2,ij+=2) compute_rat(tp,i,ij);}
-            else for(i=2;i<m-2;i+=2,ij+=2) compute_rat_bdry(tp,wy|10,i,ij); //RR
-            compute_rat_bdry(tp,wy|6,i,ij); //RD
-        }
-    } else {
-        if(m==1) compute_rat_bdry(tp,wy,0,ij); //HH
-        else if(m==2) {
-            compute_rat_bdry(tp,wy|4,0,ij); //HD
-            compute_rat_bdry(tp,wy|1,1,ij+1); //DH
-        } else {
-            compute_rat_bdry(tp,wy|8,0,ij);ij+=2; //HR
-            if(wy==160) {for(i=2;i<m-2;i+=2,ij+=2) compute_rat(tp,i,ij);}
-            else for(i=2;i<m-2;i+=2,ij+=2) compute_rat_bdry(tp,wy|10,i,ij); //RR
-            if(m&1) compute_rat_bdry(tp,wy|2,i,ij); //RH
-            else {
-                compute_rat_bdry(tp,wy|6,i,ij); //RD
-                compute_rat_bdry(tp,wy|1,i+1,ij+1); //DH
+void tgmg_base<S,V,M>::rat_line(M* tp,int j) {
+    const int wy=cy.mask(j),mh=cx.mr>>1,ij=m*cy.fine(j);
+    int i=1;
+    rat_point(tp,0,j,wy);
+
+    // In the regular section of the grid, use the faster routine that does not
+    // need to consider the boundaries
+    if(wy==10) for(;i<mh;i++) compute_rat(tp,2*i,ij+2*i);
+    for(;i<sm;i++) rat_point(tp,i,j,wy);
+}
+
+/** Calculates the elements of the matrix at one grid point on the child grid,
+ * choosing the routine to use based on the neighboring cells.
+ * \param[in,out] tp a reference to memory in which to store the matrix
+ *                   elements.
+ * \param[in] (i,j) the co-ordinates of the point on the child grid.
+ * \param[in] wy the types of the cells below and above the point. */
+template<class S,class V,class M>
+void tgmg_base<S,V,M>::rat_point(M*& tp,int i,int j,int wy) {
+    const int wx=cx.mask(i),fi=cx.fine(i);
+    if(wx<0||wy<0) rat_general(tp,i,j);
+    else compute_rat_bdry(tp,(wy<<4)|wx,fi,fi+m*cy.fine(j));
+}
+
+/** Calculates the elements of the matrix at one grid point on the child grid,
+ * without making any assumptions about the interpolation weights. This is slower
+ * than the other routines, and is only needed next to an uneven end cell.
+ * \param[in,out] tp a reference to memory in which to store the matrix
+ *                   elements.
+ * \param[in] (i,j) the co-ordinates of the point on the child grid. */
+template<class S,class V,class M>
+void tgmg_base<S,V,M>::rat_general(M*& tp,int i,int j) {
+    tgmg_stencil sx,sy;
+    int k,l;
+    cx.stencil(i,sx);
+    cy.stencil(j,sy);
+    for(k=0;k<9;k++) tp[k]=M(0.);
+
+    // Loop over the grid points that contribute to this point
+    for(int q=0;q<sy.n;q++) for(int p=0;p<sx.n;p++) {
+        const double w=sx.w[p]*sy.w[q];
+        const int fi=sx.p[p],fij=fi+m*sy.p[q];
+
+        // Apply the interpolation in the x direction and then the y direction
+        for(int f=0;f<3;f++) if(sy.on[q][f]) {
+            M e[3];
+            for(k=0;k<3;k++) e[k]=M(0.);
+            for(l=0;l<3;l++) if(sx.on[p][l]) {
+                const M a=a_entry(l+3*f,fi,fij);
+                for(k=0;k<3;k++) if(sx.v[p][l][k]!=0.) e[k]+=(w*sx.v[p][l][k])*a;
             }
+            for(l=0;l<3;l++) if(sy.v[q][f][l]!=0.)
+                for(k=0;k<3;k++) tp[k+3*l]+=sy.v[q][f][l]*e[k];
         }
     }
+
+    // Store reciprocal of central element and update pointer
+    tp[9]=1./tp[4];tp+=10;
 }
 
 /** Combines matrix entries on a child grid that is periodic in x and one point
