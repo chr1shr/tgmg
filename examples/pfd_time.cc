@@ -27,9 +27,11 @@ int main() {
     const double h=2.*M_PI*spins/num_trials;
 
     // Initialize the problem class, the multigrid solver, and set up the
-    // multigrid hierarchy
+    // multigrid hierarchy. The matrices on the coarse grids are stored in single
+    // precision, which reduces the time to read them from memory. The solution is
+    // still calculated in double precision.
     poisson_fd pfd(m,n,ax,bx,ay,by);
-    tgmg<poisson_fd,double,double> mg(pfd,pfd.b,pfd.z);
+    tgmg<poisson_fd,double,float> mg(pfd,pfd.b,pfd.z);
     mg.setup();
 
     // Create class for predicting the number of V-cycles to perform before

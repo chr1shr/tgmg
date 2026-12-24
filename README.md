@@ -198,8 +198,10 @@ finite-element problem with a coefficient that varies in space.
 The class stores ten numbers per grid point. If the matrix is too large for the
 processor's cache, then it can be slower than computing the entries, depending on
 the speed of the memory. For the simple entries in the **poisson_fd** class on a
-1025 &times; 1025 grid, V-cycles took between 1.2 and 2.2 times as long on the
-computers that were tested.
+1025 &times; 1025 grid, V-cycles took between 1.3 and 2.1 times as long on the
+computers that were tested. If the entries need many arithmetic operations, then
+storing them can be faster: for the **vpoiss_fem** class on the same grid, it took
+between half as long and about the same time.
 
 ### Writing a complete problem class
 A problem class does not have to use a base class. It must then contain the
@@ -207,7 +209,8 @@ members **m**, **n**, **x_prd**, **y_prd**, **gs_mode**, and **acc**, plus the
 nine functions for the matrix entries. It must also contain two further functions:
 
 - **inv_cc(i,ij,v)** returns the division of the value v by the diagonal entry
-  of the linear system at grid point (i,j),
+  of the linear system at grid point (i,j). It must match **a_cc**, since the
+  library uses this to calculate the residual with fewer operations.
 - **mul_a(i,ij)** returns the result of the matrix multiplication A'z at grid
   point (i,j), where A' contains all off-diagonal entries in A. It must take
   into account the edges of the grid and any periodicity.
@@ -215,9 +218,28 @@ nine functions for the matrix entries. It must also contain two further function
 These are redundant, but they are frequently called in the Gauss–Seidel sweeps,
 and so writing them separately can improve the speed. The
 [**vpoiss_fem**](examples/vpoiss_fem.hh) class is an example of this, where the
-terms in the matrix multiplication can be grouped together. The two functions
-can also be added to a class that uses a base class, to replace the ones that
-are provided.
+terms in the matrix multiplication can be grouped together.
+
+There is one optional function:
+
+- **mul_a_rows(i,ij)** returns the part of A'z that comes from the six neighbors in
+  the rows above and below. It is only called for grid points that are not on the
+  edge of the grid, and so it does not need to consider periodicity.
+
+If this is present, then the Gauss–Seidel sweeps use it along with **a_cl** and
+**a_cr** in place of **mul_a**. This lets the processor work on the other terms
+while it waits for the left neighbor to be updated. It can be faster if **a_cl** and
+**a_cr** are quick to compute, and slower if they are not, so it is best to time
+both versions.
+
+The base classes and **tgmg_matrix** already contain all three functions. A class
+that uses a base class can define its own version of **inv_cc** or **mul_a_rows** to
+replace the one that is provided. The **mul_a** function in the base classes calls
+**mul_a_rows**, so it does not need to be replaced.
+
+To test that all of these functions match the matrix entries, include
+**tgmg_debug.cc** after **tgmg.cc**, and call the **check_consistent()** function
+of the **tgmg** class. This clears the solution.
 
 ### Data types
 The library works with any data type that supports the basic arithmetic
@@ -229,6 +251,25 @@ omitted if it is the same. For example,
 **tgmg_matrix&lt;std::complex&lt;double&gt; &gt;** is for a complex linear
 system, and **tgmg_matrix&lt;vec,mat&gt;** is for a problem with several
 unknowns at each grid point, using custom vector and matrix types.
+
+### Using single precision for the coarse grids
+The matrices on the coarse grids are always stored, and on large grids the speed
+of a V-cycle can be limited by the time to read them from memory. They can be
+stored in single precision, by giving the data types to the **tgmg** class:
+```C++
+    tgmg<poisson,double,float> mg(p,p.b,p.z);
+```
+This does not reduce the accuracy of the solution, because the coarse grids only
+provide corrections, and the residual on the original grid is still calculated in
+double precision. For the **poisson_fd** class on a 4097 &times; 4097 grid, V-cycles
+were 1.2 to 1.3 times as fast on the computers that were tested. There is little
+difference on small grids.
+
+This is not the same as storing the original matrix in single precision, such as
+with **tgmg_matrix&lt;double,float&gt;**. That changes the linear system that is
+being solved, and the effect of the rounding becomes larger as the grid is refined.
+It should only be done if the V-cycle is used as a preconditioner, and the matrix
+multiplication in the iterative method uses double precision.
 
 ## Grid sizes and threads
 TGMG creates a hierarchy of coarser grids. Each one is made from the previous one
@@ -250,7 +291,8 @@ The **setup()** function measures the speed of each operation, to choose the
 number of threads to use on each grid. Once a grid is too small, it is no longer
 advantageous to use threads, and the library switches to single-threaded
 operation. The library only ever uses one thread or the maximum number, since
-switching between other numbers of threads can be slow.
+switching between other numbers of threads can be slow. By default, the solution is
+exactly the same for any number of threads.
 
 By default, OpenMP uses every hardware thread of the computer. If other programs
 are running at the same time, then even one of them can slow down all of the

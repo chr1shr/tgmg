@@ -37,56 +37,6 @@ $rat_end=<<EOF;
 }
 EOF
 
-# Double restriction routine
-$restrict_double=<<EOF;
-    V ci,ci2;
-    ci=0.5*res(0,ij+m);
-    cp[sm]===ci;*cp===res(0,ij)+ci;
-    int i=1;ij++;
-    while(i<cx.mr) {
-        ci=0.5*res(i,ij);ci2=0.25*res(i,ij+m);
-        cp[sm]+=ci2;*(cp++)+=ci+ci2;
-        i++;ij++;
-        ci2+=0.5*res(i,ij+m);cp[sm]===ci2;
-        *cp===res(i,ij)+ci+ci2;
-        i++;ij++;
-    }
-    if(cx.end) {
-        V *ce=x_prd?cp+(1-sm):cp+1;
-        if(!x_prd) {
-            const int il=ij+(m-1-i);
-            ci=0.5*res(m-1,il+m);
-            ce[sm]===ci;*ce===res(m-1,il)+ci;
-        }
-        for(int k=0;k<cx.k;k++,i++,ij++) {
-            const double w=cx.w[k],wc=1.-w;
-            ci2=0.5*res(i,ij+m);ci=res(i,ij)+ci2;
-            *cp+=wc*ci;cp[sm]+=wc*ci2;
-            *ce+=w*ci;ce[sm]+=w*ci2;
-        }
-    }
-}
-EOF
-
-# Single restriction routine
-$restrict_single=<<EOF;
-    V ci=res(0,ij);
-    *cp===ci;
-    int i=1;ij++;
-    while(i<cx.mr) {
-        ci=0.5*res(i,ij);*cp+=ci;cp++;i++;ij++;
-        ci+=res(i,ij);*cp===ci;i++;ij++;
-    }
-    if(cx.end) {
-        V *ce=x_prd?cp+(1-sm):cp+1;
-        if(!x_prd) {ci=res(m-1,ij+(m-1-i));*ce===ci;}
-        for(int k=0;k<cx.k;k++,i++,ij++) {
-            ci=res(i,ij);*cp+=(1.-cx.w[k])*ci;*ce+=cx.w[k]*ci;
-        }
-    }
-}
-EOF
-
 # Loop over the input C++ file, searching for functions that need to be
 # expanded
 while(<A>) {
@@ -134,20 +84,6 @@ while(<A>) {
         rat(1);
     } elsif (/^void tgmg_base<S,V,M>::compute_rat/) {
         rat(0);
-    } elsif (/^void tgmg_base<S,V,M>::r_double_line_(...)/) {
-        $set=$1 eq "set";
-        s/;$/ {/;
-        print B;
-
-        $_=$restrict_double;
-        $set?s/===/=/g:s/===/+=/g;
-    } elsif (/^void tgmg_base<S,V,M>::r_line_(...)/) {
-        $set=$1 eq "set";
-        s/;$/ {/;
-        print B;
-
-        $_=$restrict_single;
-        $set?s/===/=/g:s/===/+=/g;
     }
     print B;
 }

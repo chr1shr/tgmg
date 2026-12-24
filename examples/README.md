@@ -95,14 +95,17 @@ When the program is run using eight threads it produces the following output:
 # Grid level  6 : (9,9) [odd,odd] {1,1,1,1}
 # Grid level  7 : (5,5) [odd,odd] {1,-,1,1}
 Iteration 4, residual 5.18612e-10
-Iteration 8, residual 1.95e-18
-8 iters, res 0.0468185->1.95e-18, 2.04755 digits per iter
+Iteration 8, residual 1.95001e-18
+8 iters, res 0.0468185->1.95001e-18, 2.04755 digits per iter
 ```
 The first few lines describe the hierarchy of [coarser
-grids](../README.md#grid-sizes-and-threads) that TGMG has created. The numbers in the curly brackets correspond to the threads that TGMG has
-chosen to perform the different operations on that grid. The four numbers
-correspond to (1) Gauss–Seidel sweeps, (2) restriction, (3) interpolation, and
-(4) clearing arrays.
+grids](../README.md#grid-sizes-and-threads) that TGMG has created. The numbers in
+the curly brackets are the numbers of threads that TGMG has chosen for the different
+operations on that grid. They correspond to (1) Gauss–Seidel sweeps, (2)
+restriction, (3) interpolation, and (4) clearing arrays. In a V-cycle, each sweep is
+combined with the restriction after it or the interpolation before it, using the
+first number of threads. The second and third numbers are for when these are done on
+their own.
 
 The library then prints out the square residual per grid point as the
 iterations progress. After eight iterations the error threshold has been
@@ -121,9 +124,10 @@ The images below show the source term (left) and the solution (right).
 ## Timing test
 The program [**pfd_time**](pfd_time.cc) measures the time for the TGMG library
 to solve the **poisson_fd** problem 500 times, using Gaussian source terms that
-slowly change for each test case. On a 1025 &times; 1025 grid, using eight
-threads on an iMac with 3.6 GHz 8-core Intel Core i9, the code takes 43 ms per
-solution, with an average of six V-cycles per solve.
+slowly change for each test case. The matrices on the coarse grids are [stored in
+single precision](../README.md#using-single-precision-for-the-coarse-grids). On a
+1025 &times; 1025 grid, using eight threads on a laptop with an Apple M1 Max chip,
+the code takes 18 ms per solution, with an average of six V-cycles per solve.
 
 ## Finite-element example
 The program [**pfem_test**](pfem_test.cc) demonstrates solving a Poisson

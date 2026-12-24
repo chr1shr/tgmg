@@ -97,51 +97,305 @@ void tgmg_base<S,V,M>::jacobi() {
     delete [] zn;
 }
 
+/** Finds the range of rows that a thread should work on in a sweep. The rows are
+ * divided into blocks of four, and each thread is given at least two blocks. If
+ * there aren't enough, then some of the threads are left without any rows. This is
+ * quicker than changing the number of threads in the team.
+ * \param[in] ne the total number of rows.
+ * \param[out] t the thread number.
+ * \param[out] (js,je) the range of rows.
+ * \return Whether this thread has the last range. */
+template<class S,class V,class M>
+bool tgmg_base<S,V,M>::row_range(int ne,int &t,int &js,int &je) {
+#ifdef _OPENMP
+    int nt=omp_get_num_threads();
+    t=omp_get_thread_num();
+#else
+    int nt=1;
+    t=0;
+#endif
+    if(nt>nthr_w) nt=nthr_w;
+    if(nt>(ne>>3)) nt=ne<8?1:ne>>3;
+    if(t>=nt) {js=je=ne;return false;}
+    const int nb=(ne+3)>>2;
+    js=4*static_cast<int>(static_cast<size_t>(nb)*t/nt);
+    if(t==nt-1) {je=ne;return true;}
+    je=4*static_cast<int>(static_cast<size_t>(nb)*(t+1)/nt);
+    return false;
+}
+
+/** Updates all of the grid points on several rows that are two apart, going from
+ * left to right, or from right to left for a reverse sweep. Since the rows are not
+ * connected to each other, the processor can work on one while it waits for the
+ * previous point on the other. The rows must not be the first or last in the
+ * grid, unless this is a sweep of the odd rows from zero.
+ * \tparam kind the type of sweep.
+ * \tparam K the number of rows, either one or two.
+ * \param[in] j the first row. */
+template<class S,class V,class M>
+template<int kind,int K>
+TGMG_NOINLINE void tgmg_base<S,V,M>::gs_rows(int j) {
+    const int d=2*m;
+    S &p=q;V *const zz=z,*const bb=b;
+    int i,ij,k;
+
+    if(kind==tgmg_reverse) {
+        for(k=0,ij=j*m+m-1;k<K;k++,ij+=d) gs_point(m-1,ij);
+        for(i=m-2,ij=j*m+i;i>0;i--,ij--) {
+            upd::template point<kind>(p,zz,bb,i,ij);
+            if(K==2) upd::template point<kind>(p,zz,bb,i,ij+d);
+        }
+        if(m>1) for(k=0,ij=j*m;k<K;k++,ij+=d) gs_point(0,ij);
+        return;
+    }
+
+    // Do the first point on each row. When starting from zero, its neighbors on
+    // the row must be cleared if they are used.
+    for(k=0,ij=j*m;k<K;k++,ij+=d) {
+        if(kind==tgmg_zero_odd) z[ij]=q.inv_cc(0,ij,b[ij]);
+        else {
+            if(kind==tgmg_zero_even) {
+                if(x_prd) z[ij+m-1]=V(0.);
+                if(m>1) z[ij+1]=V(0.);
+            }
+            gs_point(0,ij);
+        }
+    }
+    for(i=1,ij=j*m+1;i<m-1;i++,ij++) {
+        upd::template point<kind>(p,zz,bb,i,ij);
+        if(K==2) upd::template point<kind>(p,zz,bb,i,ij+d);
+    }
+    if(m>1) for(k=0,ij=j*m+m-1;k<K;k++,ij+=d) {
+        if(kind==tgmg_zero_odd) {
+            z[ij]=q.inv_cc(m-1,ij,(x_prd?b[ij]-q.a_cr(m-1,ij)*z[ij-m+1]:b[ij])-q.a_cl(m-1,ij)*z[ij-1]);
+        } else gs_point(m-1,ij);
+    }
+}
+
+/** Updates all of the grid points on the first or last row of the grid.
+ * \tparam kind the type of sweep.
+ * \param[in] j the row. */
+template<class S,class V,class M>
+template<int kind>
+TGMG_NOINLINE void tgmg_base<S,V,M>::gs_edge_row(int j) {
+    int i,ij;
+    if(kind==tgmg_reverse) {
+        for(i=m-1,ij=j*m+i;i>=0;i--,ij--) gs_point(i,ij);
+    } else if(kind==tgmg_zero_even) {
+        ij=j*m;
+        if(x_prd) z[ij+m-1]=V(0.);
+        for(i=0;i<m-1;i++,ij++) {z[ij+1]=V(0.);gs_point(i,ij);}
+        gs_point(m-1,ij);
+    } else for(i=0,ij=j*m;i<m;i++,ij++) gs_point(i,ij);
+}
+
+/** Updates two rows of the same color. The pairs of rows are the same however many
+ * threads there are, so that the results are too.
+ * \tparam kind the type of sweep.
+ * \param[in] j the first row. The second one is two rows after it.
+ * \param[in] ne the number of rows in the sweep. The second row is skipped if it is
+ *               not one of them. */
+template<class S,class V,class M>
+template<int kind>
+void tgmg_base<S,V,M>::gs_pair(int j,int ne) {
+    const bool edge=kind!=tgmg_zero_odd,two=j+2<ne,
+               e0=edge&&(j==0||j==n-1),e1=edge&&j+2==n-1;
+    if(two&&!e0&&!e1) {gs_rows<kind,2>(j);return;}
+
+    // Do the rows separately. In a reverse sweep the second row is done first,
+    // since with three rows and periodicity in y the two are neighbors.
+    for(int k=0;k<2;k++) {
+        const bool second=(k==1)!=(kind==tgmg_reverse);
+        if(second&&!two) continue;
+        const int l=second?j+2:j;
+        if(second?e1:e0) gs_edge_row<kind>(l);else gs_rows<kind,1>(l);
+    }
+}
+
+/** Updates two even rows, and calculates their residuals. These are the last rows
+ * to be updated, so the residual at a grid point is only due to its right neighbor
+ * having changed after it was updated.
+ * \tparam zero whether the sweep started from zero.
+ * \param[in] j the first row.
+ * \param[in] ne the number of rows in the sweep.
+ * \param[out] e the residuals for the two rows, or a null pointer if they are not
+ *               needed. They are not calculated for the first or last row of the
+ *               grid, or at the first and last points of each row. */
+template<class S,class V,class M>
+template<bool zero>
+void tgmg_base<S,V,M>::gs_pair_res(int j,int ne,V *e) {
+    const int kind=zero?tgmg_zero_even:tgmg_forward;
+    int k,l,i,ij;
+    if(e!=NULL&&!zero) for(k=0,l=j;k<2&&l<ne;k++,l+=2)
+        std::copy(z+l*m,z+(l+1)*m,e+k*m);
+    gs_pair<kind>(j,ne);
+    if(e!=NULL) for(k=0,l=j;k<2&&l<ne;k++,l+=2) if(l>0&&l<n-1) {
+        V *r=e+k*m,*zp=z+l*m;
+        ij=l*m+1;
+        if(zero) for(i=1;i<m-1;i++,ij++) r[i]=V(0.)-q.a_cr(i,ij)*zp[i+1];
+        else for(i=1;i<m-1;i++,ij++) r[i]=q.a_cr(i,ij)*(r[i+1]-zp[i+1]);
+    }
+}
+
+/** Carries out a Gauss--Seidel sweep, with the odd rows followed by the even
+ * rows. It can also do the interpolation beforehand and the restriction afterward,
+ * so that the arrays are only read from memory once.
+ *
+ * Each thread goes through a range of rows, staying as close as possible behind
+ * the interpolation with the odd rows, then with the even rows, and then with the
+ * restriction. The first two even rows in the range have neighbors in the previous
+ * range, so they are left until all of the odd rows are complete.
+ * \tparam zero whether to assume that the solution was zero beforehand.
+ * \param[in] h the child level to interpolate from, or a null pointer to skip
+ *              this.
+ * \param[in] down whether to restrict the residuals to the child level. */
+template<class S,class V,class M>
+template<bool zero>
+void tgmg_base<S,V,M>::sweep(tgmg_level<V,M> *h,bool down) {
+
+    // With periodicity in y and an odd number of rows, the first and last rows
+    // are both even and are neighbors across the periodic boundary, so the last
+    // row is done on its own once the others are complete
+    const bool wrap=y_prd&&(n&1);
+    const int ne=wrap?n-1:n,mr=cy.mr;
+#pragma omp parallel num_threads(nthr_smooth)
+    {
+        int t,js,je;
+        const bool last=row_range(ne,t,js,je),some=js<je;
+        if(zero&&wrap&&t==0) for(int ij=ne*m;ij<mn;ij++) z[ij]=V(0.);
+
+        // The working memory has three rows for the restriction, and then the
+        // residuals for the four most recent even rows, and for the first two
+        V *wp=w+static_cast<size_t>(9)*m*(some?t:0),*wr=wp+3*m,*wf=wr+4*m;
+
+        // Interpolate the rows that will be used by the neighboring threads
+        int jt=js+2,jr=js+4;
+        const int jm=je<mr?je:mr;
+        if(h!=NULL) {
+            if(js<jm) h->t_pair(js);
+            if(last) h->t_tail();
+#pragma omp barrier
+        }
+
+        for(int j=js;j<je;j+=4) {
+            if(h!=NULL) for(;jt<jm&&jt<=j+4;jt+=2) h->t_pair(jt);
+            if(j+1<ne) gs_pair<zero?tgmg_zero_odd:tgmg_forward>(j+1,ne);
+            if(j==js) continue;
+            gs_pair_res<zero>(j,ne,down?wr+(j&4?2:0)*m:NULL);
+
+            // Restrict any rows that are complete, along with their neighbors
+            if(down) for(;jr<=j&&jr<mr&&jr+2<je;jr+=2)
+                r_pair(jr,wr+((jr>>1)&3)*m,wp,jr==js+4,true);
+        }
+#pragma omp barrier
+        if(some) gs_pair_res<zero>(js,ne,down?wf:NULL);
+        if(wrap) {
+#pragma omp barrier
+#pragma omp single
+            gs_edge_row<zero?tgmg_zero_even:tgmg_forward>(n-1);
+        }
+
+        // Do the restriction for the rows that were left over
+        if(down) {
+#pragma omp barrier
+            if(some) {
+                if(js>0) r_pair(js-2,wr+(((js>>1)-1)&3)*m-static_cast<size_t>(9)*m,wp,false,true);
+                if(js<mr) r_pair(js,wf,wp,js==0,true);
+                if(js+2<mr) r_pair(js+2,wf+m,wp,false,jr==js+4);
+            }
+            if(last) for(;jr<mr;jr+=2) r_pair(jr,wr+((jr>>1)&3)*m,wp,false,true);
+        }
+    }
+    if(down) r_tail(w);
+}
+
+/** Carries out a Gauss--Seidel sweep in reverse, with the even rows followed by
+ * the odd rows. It can also do the interpolation beforehand.
+ *
+ * Each thread goes through a range of rows. The last two odd rows in the range
+ * have neighbors in the next range, so they are left until all of the even rows are
+ * complete.
+ * \param[in] h the child level to interpolate from, or a null pointer to skip
+ *              this. */
+template<class S,class V,class M>
+void tgmg_base<S,V,M>::sweep_reverse(tgmg_level<V,M> *h) {
+
+    // With periodicity in y and an odd number of rows, the first row is done
+    // after the last one. The rows next to it must also wait.
+    const bool wrap=y_prd&&(n&1);
+    const int mr=cy.mr;
+#pragma omp parallel num_threads(nthr_smooth)
+    {
+        int t,js,je,j,jt;
+        const bool last=row_range(n,t,js,je);
+        const bool wait=wrap&&t==0;
+
+        // Interpolate the rows that will be used by the neighboring threads
+        const int jm=last?(je<mr?je:mr):je-2;
+        if(h!=NULL) {
+            if(js<je) {
+                if(js<mr) h->t_pair(js);
+                if(last) h->t_tail();else h->t_pair(je-2);
+            }
+#pragma omp barrier
+        }
+
+        for(j=js,jt=js+2;j<je;j+=4) {
+            if(h!=NULL) for(;jt<jm&&jt<=j+2;jt+=2) h->t_pair(jt);
+            if(j>0||!wait) gs_pair<tgmg_reverse>(j,n);
+            if(j>js&&(j>4||!wait)) gs_pair<tgmg_reverse>(j-3,n);
+        }
+#pragma omp barrier
+        if(wait) {
+            gs_pair<tgmg_reverse>(0,n);
+            if(n>1) gs_pair<tgmg_reverse>(1,n);
+        }
+
+        // The rows are divided into blocks of four, and the loop finishes with j
+        // at the end of the last block
+        if(js<je&&j-3<n&&(j>4||!wait)) gs_pair<tgmg_reverse>(j-3,n);
+    }
+}
+
+/** Carries out Gauss--Seidel sweeps on the way down the grid hierarchy, and then
+ * restricts the residuals to the child level.
+ * \tparam zero whether to assume that the solution was zero beforehand.
+ * \param[in] cyc the number of sweeps. */
+template<class S,class V,class M>
+template<bool zero>
+void tgmg_base<S,V,M>::down_pass(int cyc) {
+    if(gs_mode<2&&cyc>0) {
+        sweep<zero>(NULL,cyc==1);
+        for(int i=2;i<=cyc;i++) sweep<false>(NULL,i==cyc);
+    } else {
+        if(zero) {
+            if(cyc==0) clear_z();else gauss_seidel_from_zero();
+        }
+        for(int i=zero?1:0;i<cyc;i++) gauss_seidel();
+        apply_r();
+    }
+}
+
+/** Interpolates from the child level, and then carries out Gauss--Seidel sweeps on
+ * the way up the grid hierarchy.
+ * \param[in] h the child level.
+ * \param[in] cyc the number of sweeps.
+ * \param[in] symmetric whether to do the sweeps in reverse, for use in a symmetric
+ *                      V-cycle. */
+template<class S,class V,class M>
+void tgmg_base<S,V,M>::up_pass(tgmg_level<V,M> *h,int cyc,bool symmetric) {
+    if(gs_mode<2&&cyc>0) {
+        if(symmetric) sweep_reverse(h);else sweep<false>(h,false);
+        cyc--;
+    } else h->apply_t();
+    up_gs_iterations(cyc,symmetric);
+}
+
 /** Carries out a Gauss-Seidel sweep, assuming that the solution was zero beforehand. */
 template<class S,class V,class M>
 void tgmg_base<S,V,M>::gauss_seidel_from_zero() {
-    if(gs_mode<2) {
-
-        // With periodicity in y and an odd number of rows, the first and last
-        // rows are both even and are neighbors across the periodic boundary,
-        // so the last row is done on its own once the others are complete
-        const bool wrap=y_prd&&(n&1);
-        const int je=wrap?mn-m:mn;
-#pragma omp parallel num_threads(nthr_smooth)
-       {
-
-            // The first row's periodic neighbor below is the last row, which
-            // must be zero when the first row is computed. No odd row reads
-            // it, so it can be cleared alongside the odd rows.
-            if(wrap) {
-#pragma omp single nowait
-                for(V* zp=z+mn-m;zp<z+mn;zp++) *zp=V(0.);
-            }
-#pragma omp for
-            for(int j=m;j<mn;j+=2*m) {
-                z[j]=q.inv_cc(0,j,b[j]);
-                int ij=j+1;
-                for(int i=1;i<m-1;i++,ij++) z[ij]=q.inv_cc(i,ij,b[ij]-q.a_cl(i,ij)*z[ij-1]);
-                if(m>1) z[ij]=q.inv_cc(m-1,ij,(x_prd?b[ij]-q.a_cr(m-1,ij)*z[ij-m+1]:b[ij])-q.a_cl(m-1,ij)*z[ij-1]);
-            }
-#pragma omp for
-            for(int j=0;j<je;j+=2*m) {
-                int ij=j;
-                if(x_prd) z[ij+m-1]=V(0.);
-                for(int i=0;i<m-1;i++,ij++) {z[ij+1]=0.;z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));}
-                z[ij]=q.inv_cc(m-1,ij,b[ij]-q.mul_a(m-1,ij));
-            }
-            if(wrap) {
-#pragma omp single
-                {
-                    int ij=je;
-                    if(x_prd) z[ij+m-1]=V(0.);
-                    for(int i=0;i<m-1;i++,ij++) {z[ij+1]=0.;z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));}
-                    z[ij]=q.inv_cc(m-1,ij,b[ij]-q.mul_a(m-1,ij));
-                }
-            }
-       }
-    } else {
+    if(gs_mode<2) sweep<true>(NULL,false);
+    else {
         clear_z();
         gauss_seidel();
     }
@@ -150,29 +404,8 @@ void tgmg_base<S,V,M>::gauss_seidel_from_zero() {
 /** Carries out a Gauss-Seidel sweep. */
 template<class S,class V,class M>
 void tgmg_base<S,V,M>::gauss_seidel() {
-    if(gs_mode<2) {
-
-        // Red-black ordering by rows: the odd rows, then the even rows. With
-        // periodicity in y and an odd number of rows, the first and last rows
-        // are both even and are neighbors across the periodic boundary, so the
-        // last row is done on its own once the others are complete.
-        const int je=y_prd&&(n&1)?mn-m:mn;
-#pragma omp parallel num_threads(nthr_smooth)
-        {
-#pragma omp for
-            for(int j=m;j<mn;j+=2*m) {
-                for(int i=0,ij=j;i<m;i++,ij++) z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));
-            }
-#pragma omp for
-            for(int j=0;j<je;j+=2*m) {
-                for(int i=0,ij=j;i<m;i++,ij++) z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));
-            }
-            if(je<mn) {
-#pragma omp single
-                for(int i=0,ij=je;i<m;i++,ij++) z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));
-            }
-        }
-    } else {
+    if(gs_mode<2) sweep<false>(NULL,false);
+    else {
 
         // Strip-based Gauss-Seidel. Each thread sweeps its own band of rows.
         // Where two bands meet, the lower band's last row must wait until the
@@ -211,34 +444,8 @@ void tgmg_base<S,V,M>::gauss_seidel() {
 /** Carries out a Gauss-Seidel sweep in reverse on the grid */
 template<class S,class V,class M>
 void tgmg_base<S,V,M>::gauss_seidel_reverse() {
-    if(gs_mode<2) {
-
-        // The even rows, then the odd rows, each in reverse. With periodicity
-        // in y and an odd number of rows, the first and last rows are both
-        // even and are neighbors across the periodic boundary, so the first
-        // row is done on its own once the others are complete.
-        const bool wrap=y_prd&&(n&1);
-#pragma omp parallel num_threads(nthr_smooth)
-        {
-            if(wrap) {
-#pragma omp for
-                for(int j=mn-1;j>m-1;j-=2*m) {
-                    for(int i=m-1,ij=j;i>=0;i--,ij--) z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));
-                }
-#pragma omp single
-                for(int i=m-1,ij=m-1;i>=0;i--,ij--) z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));
-            } else {
-#pragma omp for
-                for(int j=m-1;j<mn;j+=2*m) {
-                    for(int i=m-1,ij=j;i>=0;i--,ij--) z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));
-                }
-            }
-#pragma omp for
-            for(int j=2*m-1;j<mn;j+=2*m) {
-                for(int i=m-1,ij=j;i>=0;i--,ij--) z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));
-            }
-        }
-    } else {
+    if(gs_mode<2) sweep_reverse(NULL);
+    else {
 
         // Strip-based Gauss-Seidel in reverse, synchronized as in
         // gauss_seidel(): here each thread's first row is the top of its band,
@@ -385,24 +592,22 @@ void tgmg<S,V,M>::v_cycle(int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric
         direct_solve();
         return;
     }
-    for(int j=0;j<cyc_down;j++) gauss_seidel();
 
     // Only do the bulk of the V-cycle if levels are actually defined
     if(ml>0) {
-
-        // Propagate the solution down the hierarchy, smoothing at each step
-        apply_r();
-        if(ml>1) mg[0]->down_gs_iterations(cyc_down);
-        v_cycle_internal(0,cyc_down,cyc_up,hcyc_bottom,symmetric);
-        mg[0]->apply_t();
+        this->template down_pass<false>(cyc_down);
+        v_cycle_internal(0,true,cyc_down,cyc_up,hcyc_bottom,symmetric);
+        up_pass(mg[0],cyc_up,symmetric);
+    } else {
+        for(int j=0;j<cyc_down;j++) gauss_seidel();
+        up_gs_iterations(cyc_up,symmetric);
     }
-
-    // Apply smoothing sweeps on the top level
-    up_gs_iterations(cyc_up,symmetric);
 }
 
 /** Performs a partial V-cycle from a given level in the hierarchy.
  * \param[in] level the level to start from.
+ * \param[in] zero whether to assume that the solution on this level was zero
+ *                 beforehand.
  * \param[in] cyc_down the number of Gauss--Seidel sweeps to apply on the way
  *                     down the grid hierarchy.
  * \param[in] cyc_up the number of Gauss--Seidel sweeps to apply on the way up
@@ -412,23 +617,20 @@ void tgmg<S,V,M>::v_cycle(int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric
  * \param[in] symmetric whether to enable a symmetric V-cycle by doing half of
  *                      the Gauss--Seidel sweeps in reverse order. */
 template<class S,class V,class M>
-void tgmg<S,V,M>::v_cycle_internal(int level,int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric) {
+void tgmg<S,V,M>::v_cycle_internal(int level,bool zero,int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric) {
     int i;
 
     // Propagate the solution down the hierarchy, smoothing at each step
     for(i=level;i<ml-1;i++) {
-        if(i>level) mg[i]->down_gs_iterations(cyc_down);
-        mg[i]->apply_r();
+        if(zero||i>level) mg[i]->template down_pass<true>(cyc_down);
+        else mg[i]->template down_pass<false>(cyc_down);
     }
 
     // Solve on the bottom level
     bottom_solve(hcyc_bottom,symmetric);
 
     // Propagate the solution up the hierarchy, smoothing at each step
-    for(i=ml-1;i>level;i--) {
-        mg[i]->apply_t();
-        mg[i-1]->up_gs_iterations(cyc_up,symmetric);
-    }
+    for(i=ml-1;i>level;i--) mg[i-1]->up_pass(mg[i],cyc_up,symmetric);
 }
 
 /** Solves the linear system on the bottom level of the grid hierarchy, either
@@ -455,18 +657,14 @@ void tgmg<S,V,M>::bottom_solve(int hcyc_bottom,bool symmetric) {
  *                       bottom level of the grid hierarchy. */
 template<class S,class V,class M>
 void tgmg<S,V,M>::fmg_pre(int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric) {
-    int i,j;
-    for(j=0;j<cyc_down;j++) gauss_seidel();
+    int i;
 
     // Only do the bulk of the V-cycle if levels are actually defined
     if(ml>0) {
 
         // Propagate the solution down the hierarchy, smoothing at each step
-        apply_r();
-        for(i=0;i<ml-1;i++) {
-            mg[i]->down_gs_iterations(cyc_down);
-            mg[i]->apply_r();
-        }
+        this->template down_pass<false>(cyc_down);
+        for(i=0;i<ml-1;i++) mg[i]->template down_pass<true>(cyc_down);
 
         // Solve on the bottom level
         bottom_solve(hcyc_bottom,symmetric);
@@ -474,18 +672,17 @@ void tgmg<S,V,M>::fmg_pre(int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric
         // Propagate the solution up the hierarchy, applying a partial V-cycle
         // at each step
         for(i=ml-1;i>0;i--) {
-            mg[i]->apply_t();
-            mg[i-1]->up_gs_iterations(cyc_up,symmetric);
-            for(j=0;j<cyc_down;j++) mg[i-1]->gauss_seidel();
-            v_cycle_internal(i-1,cyc_down,cyc_up,hcyc_bottom,symmetric);
+            mg[i-1]->up_pass(mg[i],cyc_up,symmetric);
+            v_cycle_internal(i-1,false,cyc_down,cyc_up,hcyc_bottom,symmetric);
         }
 
-        // Interpolate to the top level
-        mg[0]->apply_t();
+        // Interpolate to the top level, and apply a final set of Gauss--Seidel
+        // sweeps
+        up_pass(mg[0],cyc_up,symmetric);
+    } else {
+        for(i=0;i<cyc_down;i++) gauss_seidel();
+        up_gs_iterations(cyc_up,symmetric);
     }
-
-    // Apply a final set of Gauss--Seidel sweeps
-    up_gs_iterations(cyc_up,symmetric);
 }
 
 /** Sets up the matrix entries on all grids by recursively conjugating with the
@@ -521,10 +718,7 @@ void tgmg<S,V,M>::tune_threads(double res_factor) {
     // are cleared first because interpolation reads from the level below.
     std::fill(z,z+mn,V(0.));
     std::fill(b,b+mn,V(0.));
-    for(int l=0;l<ml;l++) {
-        std::fill(mg[l]->z,mg[l]->z+mg[l]->mn,V(0.));
-        std::fill(mg[l]->b,mg[l]->b+mg[l]->mn,V(0.));
-    }
+    for(int l=0;l<ml;l++) mg[l]->clear_arrays();
 
     // Tune the operations that use the solution array on each level
     for(int l=ml-1;l>=-1;l--) for(int type=0;type<(l==ml-1?2:4);type++)
@@ -595,7 +789,18 @@ void tgmg<S,V,M>::thread_speed_test(int l,int type,int &nthr,double res_factor) 
  *                 interpolation, 3:restriction). */
 template<class S,class V,class M>
 void tgmg<S,V,M>::do_thread_trial(int l,int type) {
-    if(l==-1) {
+    if(type==0&&l<ml-1&&gs_mode<2) {
+
+        // In a V-cycle, the smoothing is combined with the interpolation and
+        // the restriction
+        if(l==-1) {
+            this->template down_pass<false>(1);
+            up_pass(*mg,1,false);
+        } else {
+            mg[l]->template down_pass<true>(1);
+            mg[l]->up_pass(mg[l+1],1,false);
+        }
+    } else if(l==-1) {
         switch(type) {
             case 0: gauss_seidel();break;
             case 1: zero_jacobi();break;
@@ -682,14 +887,16 @@ V tgmg_level<V,M>::mul_a_narrow(int i,int ij) {
  * to the solution on the parent grid. */
 template<class V,class M>
 void tgmg_level<V,M>::apply_t() {
-    const int nr=uy.mr>>1;
-
-    // Deal with the pairs of lines in the regular section of the grid
 #pragma omp parallel for num_threads(nthr_t)
-    for(int j=0;j<nr;j++) t_double_line(y+((j*um)<<1),z+j*m);
+    for(int j=0;j<uy.mr;j+=2) t_pair(j);
+    t_tail();
+}
 
-    // Deal with the final line in the regular section, and any lines after it
-    V *zp=z+nr*m,*yp=y+uy.mr*um;
+/** Interpolates to the final row in the regular section of the parent grid, and to
+ * any rows after it. */
+template<class V,class M>
+void tgmg_level<V,M>::t_tail() {
+    V *zp=z+(uy.mr>>1)*m,*yp=y+uy.mr*um;
     t_line(yp,zp);
     if(uy.end) {
         V *zq=y_prd?z:zp+m;
@@ -774,67 +981,123 @@ void tgmg_level<V,M>::t_line_blend(V *yp,V *zp,V *zq,double w) {
  * grid. */
 template<class S,class V,class M>
 void tgmg_base<S,V,M>::apply_r() {
-    const int nr=cy.mr>>1;
+    const int mr=cy.mr;
 
-    // Handle the first bulk pass where the residuals are set into the child
-    // array
-#pragma omp parallel for num_threads(nthr_r)
-    for(int j=0;j<cy.mr;j+=4) r_double_line_set(c+sm*(j>>1),j*m);
-
-    // Handle the final line in the regular section of the grid, and any lines
-    // after it
-    V *cp=c+nr*sm;
-    int ij=cy.mr*m;
-    if(nr&1) r_line_add(cp,ij);else r_line_set(cp,ij);
-    if(cy.end) {
-        V *ce=y_prd?c:cp+sm;
-        if(!y_prd) r_line_set(ce,(n-1)*m);
-        for(int k=0;k<cy.k;k++) r_split_line(cp,ce,ij+=m,cy.w[k]);
+    // Neighboring pairs of rows contribute to the same row on the child grid.
+    // Set the values using every other pair, and then add the rest.
+#pragma omp parallel num_threads(nthr_r<nthr_w?nthr_r:nthr_w)
+    {
+#ifdef _OPENMP
+        V *wp=w+static_cast<size_t>(9)*m*omp_get_thread_num();
+#else
+        V *wp=w;
+#endif
+#pragma omp for
+        for(int j=0;j<mr;j+=4) r_pair(j,NULL,wp,true,true);
+#pragma omp for
+        for(int j=2;j<mr;j+=4) r_pair(j,NULL,wp,false,j+2>=mr);
     }
-
-    // Handle the second bulk pass where the residuals are added to the
-    // existing values in the child array
-#pragma omp parallel for num_threads(nthr_r)
-    for(int j=2;j<cy.mr;j+=4) r_double_line_add(c+sm*(j>>1),j*m);
+    r_tail(w);
 }
 
+/** Calculates the residuals on a row.
+ * \param[in] j the row.
+ * \param[out] r the residuals. */
 template<class S,class V,class M>
-void tgmg_base<S,V,M>::r_double_line_set(V* cp,int ij);
-
-template<class S,class V,class M>
-void tgmg_base<S,V,M>::r_double_line_add(V* cp,int ij);
-
-template<class S,class V,class M>
-void tgmg_base<S,V,M>::r_line_set(V* cp,int ij);
-
-template<class S,class V,class M>
-void tgmg_base<S,V,M>::r_line_add(V* cp,int ij);
-
-/** Restricts the residuals on a single line, dividing them between two lines on
- * the child grid.
- * \param[in] (cp,ce) pointers to the start of the lines on the child grid.
- * \param[in] ij the grid point index of the start of the line.
- * \param[in] w the weight to apply to the second line. */
-template<class S,class V,class M>
-void tgmg_base<S,V,M>::r_split_line(V* cp,V* ce,int ij,double w) {
-    const double wc=1.-w;
-    int i=0;
-    V ci=res(i++,ij++),cj;
-    while(i<cx.mr) {
-        cj=0.5*res(i++,ij++);ci+=cj;
-        *(cp++)+=wc*ci;*(ce++)+=w*ci;
-        ci=cj+res(i++,ij++);
+TGMG_NOINLINE void tgmg_base<S,V,M>::res_row(int j,V *r) {
+    int i=0,ij=j*m;
+    if(j>0&&j<n-1&&m>1) {
+        S &p=q;V *const zz=z,*const bb=b;
+        r[0]=res(0,ij);
+        for(i=1,ij++;i<m-1;i++,ij++)
+            r[i]=bb[ij]-upd::product(p,zz,i,ij)-p.a_cc(i,ij)*zz[ij];
     }
+    for(;i<m;i++,ij++) r[i]=res(i,ij);
+}
+
+/** Restricts a row in the horizontal direction.
+ * \param[in] r the values on the row.
+ * \param[out] u the restricted values. */
+template<class S,class V,class M>
+TGMG_NOINLINE void tgmg_base<S,V,M>::r_row(V *r,V *u) {
+    const int k=cx.mr>>1;
+    int i;
+
+    // Deal with the regular section of the grid
+    if(k==0) *u=*r;
+    else {
+        *u=*r+0.5*r[1];
+        for(i=1;i<k;i++) u[i]=r[2*i]+0.5*(r[2*i-1]+r[2*i+1]);
+        u[k]=r[2*k]+0.5*r[2*k-1];
+    }
+
+    // Deal with any points inside the end cell of the child grid
     if(cx.end) {
-        const int d=x_prd?1-sm:1;
-        V cl=x_prd?V(0.):res(m-1,ij+(m-1-i));
-        for(int k=0;k<cx.k;k++) {
-            cj=res(i++,ij++);
-            ci+=(1.-cx.w[k])*cj;cl+=cx.w[k]*cj;
+        const int e=x_prd?0:k+1;
+        if(!x_prd) u[e]=r[m-1];
+        for(i=0;i<cx.k;i++) {
+            V a=r[2*k+1+i];
+            u[k]+=(1.-cx.w[i])*a;u[e]+=cx.w[i]*a;
         }
-        cp[d]+=wc*cl;ce[d]+=w*cl;
     }
-    *cp+=wc*ci;*ce+=w*ci;
+}
+
+/** Adds a multiple of some values to a row on the child grid.
+ * \param[in] cp the start of the row on the child grid.
+ * \param[in] u the values.
+ * \param[in] f the multiple.
+ * \param[in] set whether to overwrite the row instead of adding to it. */
+template<class S,class V,class M>
+inline void tgmg_base<S,V,M>::r_add(V *cp,V *u,double f,bool set) {
+    int i;
+    if(set) for(i=0;i<sm;i++) cp[i]=f*u[i];
+    else for(i=0;i<sm;i++) cp[i]+=f*u[i];
+}
+
+/** Restricts the residuals on a pair of rows. The first coincides with a row on the
+ * child grid, and the second is midway between that row and the next.
+ * \param[in] j the first row.
+ * \param[in] re the residuals on the first row, or a null pointer if they have not
+ *               been calculated. These only include the points away from the edge
+ *               of the grid.
+ * \param[in] wp working memory for three rows.
+ * \param[in] (set0,set1) whether to overwrite each of the rows on the child grid
+ *                        instead of adding to them. */
+template<class S,class V,class M>
+void tgmg_base<S,V,M>::r_pair(int j,V *re,V *wp,bool set0,bool set1) {
+    V *cp=c+(j>>1)*sm,*u=wp+m,*v=u+m;
+    if(re==NULL||j==0) {
+        res_row(j,wp);
+        r_row(wp,u);
+    } else {
+        re[0]=res(0,j*m);
+        if(m>1) re[m-1]=res(m-1,j*m+m-1);
+        r_row(re,u);
+    }
+    res_row(j+1,wp);
+    r_row(wp,v);
+    for(int i=0;i<sm;i++) {v[i]=0.5*v[i];u[i]+=v[i];}
+    r_add(cp,u,1.,set0);
+    r_add(cp+sm,v,1.,set1);
+}
+
+/** Restricts the residuals on the final row in the regular section of the grid, and
+ * any rows after it.
+ * \param[in] wp working memory for two rows. */
+template<class S,class V,class M>
+void tgmg_base<S,V,M>::r_tail(V *wp) {
+    const int nr=cy.mr>>1;
+    V *cp=c+nr*sm,*u=wp+m;
+    int j=cy.mr;
+    res_row(j,wp);r_row(wp,u);r_add(cp,u,1.,nr==0);
+    if(cy.end) {
+        V *ce=y_prd?c:cp+sm;
+        if(!y_prd) {res_row(n-1,wp);r_row(wp,u);r_add(ce,u,1.,true);}
+        for(int k=0;k<cy.k;k++) {
+            res_row(++j,wp);r_row(wp,u);
+            r_add(cp,u,1.-cy.w[k],false);r_add(ce,u,cy.w[k],false);
+        }
+    }
 }
 
 /** Calculates the matrix entries on the child grid by conjugating the matrix
@@ -967,6 +1230,15 @@ void tgmg_base<S,V,M>::b_to_z() {
     for(int j=0;j<mn;j+=m) {
         for(V *bp=b+j,*zp=z+j,*ze=zp+m;zp<ze;) *(zp++)=*(bp++);
     }
+}
+
+/** Clears the solution and source term arrays. This is done with as many threads as
+ * possible, since on computers with several processors, memory is assigned to the
+ * processor that first writes to it. */
+template<class S,class V,class M>
+void tgmg_base<S,V,M>::clear_arrays() {
+#pragma omp parallel for num_threads(nthr_max)
+    for(int j=0;j<mn;j+=m) for(int ij=j;ij<j+m;ij++) z[ij]=b[ij]=V(0.);
 }
 
 /** Clears the solution array. */

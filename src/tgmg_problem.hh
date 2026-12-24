@@ -13,6 +13,15 @@
 #define TGMG_NOINLINE
 #endif
 
+// Marks a function where all of the functions that it calls should be inlined. This
+// is for loops that call the functions in the problem class many times, where the
+// compiler's own choice depends on how often they are used elsewhere.
+#ifdef __GNUC__
+#define TGMG_FLATTEN __attribute__((flatten))
+#else
+#define TGMG_FLATTEN
+#endif
+
 /** \brief The machine epsilon to use when choosing an accuracy threshold for a
  * data type. */
 template<class V>
@@ -125,8 +134,8 @@ void tgmg_problem<V>::choose_accuracy(P &p,int nthr) {
  * a_dl, a_dc, a_dr, a_cl, a_cc, a_cr, a_ul, a_uc, and a_ur that return the matrix
  * entries. In a non-periodic direction, any entry that refers to a point outside
  * the grid is ignored, which is the same as setting the solution to be zero there.
- * The inv_cc and mul_a functions that are provided here can be replaced by
- * defining them in P.
+ * The inv_cc, mul_a, and mul_a_rows functions that are provided here can be
+ * replaced by defining them in P.
  * \tparam P the problem class.
  * \tparam V the data type of the source and solution.
  * \tparam M the data type of the matrix entries.
@@ -155,15 +164,25 @@ class tgmg_nine_point : public tgmg_problem<V> {
         inline V mul_a(int i,int ij) {
             if(i==0||i==m-1||ij<m||ij>=mn-m) return mul_a_edge(i,ij);
             P &p=self();
-            const V *f=z+ij;
-            V s=p.a_dc(i,ij)*f[-m]+p.a_uc(i,ij)*f[m]+p.a_cr(i,ij)*f[1];
-            if(diag) s+=p.a_dl(i,ij)*f[-m-1]+p.a_dr(i,ij)*f[1-m]
-                       +p.a_ul(i,ij)*f[m-1]+p.a_ur(i,ij)*f[m+1];
 
             // In a Gauss--Seidel sweep, the left neighbor has only just been
             // updated. By adding it last, the processor can work on the other
             // terms before it is available.
-            return s+p.a_cl(i,ij)*f[-1];
+            return p.mul_a_rows(i,ij)+p.a_cr(i,ij)*z[ij+1]+p.a_cl(i,ij)*z[ij-1];
+        }
+        /** Calculates the part of the product of the matrix and the solution that
+         * comes from the rows above and below a grid point. This is only used for
+         * points that are not on the edge of the grid. It is optional in a problem
+         * class, but it can make the Gauss--Seidel sweeps faster.
+         * \param[in] i the horizontal index of the grid point.
+         * \param[in] ij the overall index of the grid point. */
+        inline V mul_a_rows(int i,int ij) {
+            P &p=self();
+            V *f=z+ij;
+            V s=p.a_dc(i,ij)*f[-m]+p.a_uc(i,ij)*f[m];
+            if(diag) s+=p.a_dl(i,ij)*f[-m-1]+p.a_dr(i,ij)*f[1-m]
+                       +p.a_ul(i,ij)*f[m-1]+p.a_ur(i,ij)*f[m+1];
+            return s;
         }
         /** Prepares the class for use. This is called when the coarse matrices are
          * calculated.
@@ -187,7 +206,7 @@ class tgmg_nine_point : public tgmg_problem<V> {
 template<class P,class V,class M,bool diag>
 TGMG_NOINLINE V tgmg_nine_point<P,V,M,diag>::mul_a_edge(int i,int ij) {
     P &p=self();
-    const V *f=z+ij;
+    V *f=z+ij;
     V s(0.);
 
     // Find which neighbors are present, and compute the memory shifts to them,

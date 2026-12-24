@@ -1,10 +1,12 @@
 // Regression test for the multigrid operators. For every small grid size and
 // choice of periodicity, a problem with random stencil entries is created, and
 // each operation on every level of the hierarchy is compared with the same
-// calculation done using dense matrices. This is repeated for a problem class that
-// contains all of the functions, and for ones that use the base classes in
-// tgmg_problem.hh. Run it using "make check".
+// calculation done using dense matrices. The results are also checked to be the same
+// for any number of threads. This is repeated for a problem class that contains all
+// of the functions, and for ones that use the base classes in tgmg_problem.hh. The
+// cycles are also tested with custom data types. Run it using "make check".
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -220,6 +222,27 @@ void dense_gs(dmat &D,dvec &b,dvec &y,std::vector<int> &rows,int m,bool rev) {
     }
 }
 
+/** Finds a serial ordering of the rows that is equivalent to a Gauss-Seidel sweep.
+ * In strip mode, the last row of each strip waits for the first row of the next.
+ * \param[in] g the level to consider.
+ * \param[in] gs_mode the type of sweep. */
+template<class L>
+std::vector<int> row_order(L &g,char gs_mode) {
+    const int n=g.n;
+    std::vector<int> ord;
+    int j;
+    if(gs_mode<2) {
+        for(j=1;j<n;j+=2) ord.push_back(j);
+        for(j=0;j<n;j+=2) ord.push_back(j);
+        return ord;
+    }
+    int nt=g.nthr_smooth<g.num_l?g.nthr_smooth:g.num_l;
+    if(nt<1) nt=1;
+    for(int last=0;last<2;last++) for(int t=0;t<nt;t++) for(j=t*n/nt;j<(t+1)*n/nt;j++)
+        if((nt>1&&j==(t+1)*n/nt-1)==(last==1)) ord.push_back(j);
+    return ord;
+}
+
 /** Tests the smoothing and residual operations on a level.
  * \param[in] g the level to consider.
  * \param[in] D the dense matrix on this level.
@@ -240,17 +263,10 @@ void test_smoothers(L &g,dmat &D,P &p,int l) {
     }
     check("mds",fabs(g.mds()-s)/(1+s),p,l);
 
-    // Find an equivalent serial ordering of the rows. In strip mode, the last
-    // row of each strip waits for the first row of the next.
-    std::vector<int> odd_even,even_odd,strip;
-    for(j=1;j<n;j+=2) odd_even.push_back(j);
-    for(j=0;j<n;j+=2) {odd_even.push_back(j);even_odd.push_back(j);}
+    // Find an equivalent serial ordering of the rows
+    std::vector<int> ord=row_order(g,p.gs_mode),even_odd;
+    for(j=0;j<n;j+=2) even_odd.push_back(j);
     for(j=1;j<n;j+=2) even_odd.push_back(j);
-    int nt=g.nthr_smooth<g.num_l?g.nthr_smooth:g.num_l;
-    if(nt<1) nt=1;
-    for(int last=0;last<2;last++) for(int t=0;t<nt;t++) for(j=t*n/nt;j<(t+1)*n/nt;j++)
-        if((nt>1&&j==(t+1)*n/nt-1)==(last==1)) strip.push_back(j);
-    std::vector<int> &ord=p.gs_mode<2?odd_even:strip;
 
     // Test each type of sweep. When starting from zero, the initial contents
     // of the solution array should have no effect.
@@ -286,6 +302,91 @@ void test_restrict(L &g,tgmg_level<double,double> &h,dmat &D,dmat &T,P &p,int l)
     check("apply_r",diff(r,h.b),p,l);
 }
 
+/** Tests the passes that combine smoothing with restriction and interpolation, for
+ * different numbers of Gauss-Seidel sweeps.
+ * \param[in] g the finer level.
+ * \param[in] h the coarser level.
+ * \param[in] (D,T) the dense matrix on the finer level, and the dense
+ *                  interpolation matrix. */
+template<class L,class P>
+void test_passes(L &g,tgmg_level<double,double> &h,dmat &D,dmat &T,P &p,int l) {
+    const int m=g.m,mn=g.mn;
+    dvec z0(g.z,g.z+mn),b(g.b,g.b+mn);
+    std::vector<int> ord=row_order(g,p.gs_mode);
+    int i,j,k,cyc;
+
+    // Always test the usual case of one sweep, and sometimes test zero or two
+    for(cyc=0;cyc<3;cyc++) if(cyc==1||(m+g.n)%6==cyc) for(int o=0;o<2;o++) {
+
+        // Smoothing and then restriction. When starting from zero, the initial
+        // contents of the solution array should have no effect. The array on the
+        // child level is filled with other values, since it is overwritten.
+        dvec y(z0),r(h.mn,0.);
+        if(o==1) for(i=0;i<mn;i++) {y[i]=0;g.z[i]=1000+i;}
+        for(k=0;k<h.mn;k++) h.b[k]=1000+k;
+        for(k=0;k<cyc;k++) dense_gs(D,b,y,ord,m,false);
+        for(i=0;i<mn;i++) {
+            double s=b[i];
+            for(j=0;j<mn;j++) s-=D[i][j]*y[j];
+            for(k=0;k<h.mn;k++) r[k]+=T[i][k]*s;
+        }
+        if(o==1) g.template down_pass<true>(cyc);else g.template down_pass<false>(cyc);
+        check(o==1?"down_pass from zero":"down_pass",diff(y,g.z),p,l);
+        check(o==1?"down_pass from zero, residual":"down_pass, residual",diff(r,h.b),p,l);
+
+        // Interpolation and then smoothing
+        for(k=0;k<h.mn;k++) h.z[k]=rnd();
+        for(i=0;i<mn;i++) {
+            y[i]=g.z[i]=z0[i];
+            for(k=0;k<h.mn;k++) y[i]+=T[i][k]*h.z[k];
+        }
+        for(k=0;k<cyc;k++) dense_gs(D,b,y,ord,m,o==1);
+        g.up_pass(&h,cyc,o==1);
+        check(o==1?"up_pass in reverse":"up_pass",diff(y,g.z),p,l);
+        for(i=0;i<mn;i++) g.z[i]=z0[i];
+    }
+}
+
+/** Sets the number of threads to use for all of the operations on all of the
+ * levels, up to the maximum on each. Small grids would not otherwise test the
+ * threading, since the library would choose one thread for them. */
+template<class P,class V,class M>
+void set_threads(tgmg<P,V,M> &mg,int nt) {
+    mg.nthr_smooth=mg.nthr_r=mg.nthr_simp=std::min(nt,mg.nthr_max);
+    for(int l=0;l<mg.ml;l++) {
+        tgmg_level<V,M> &g=*mg.mg[l];
+        g.nthr_smooth=g.nthr_r=g.nthr_t=g.nthr_simp=std::min(nt,g.nthr_max);
+    }
+}
+
+/** Tests that the results are exactly the same for any number of threads. */
+template<class P>
+void test_threads(int m,int n,bool x_prd,bool y_prd) {
+    P p(m,n,x_prd,y_prd,0);
+    dvec z0(p.mn),ref;
+    int ij,k;
+    for(ij=0;ij<p.mn;ij++) {z0[ij]=rnd();p.b[ij]=rnd();}
+    tgmg<P,double,double> mg(p,p.b,p.z);
+    mg.verbose=0;
+
+    // Each thread works on at least eight rows. Test one more thread than can be
+    // used, so that it is left without any rows.
+    const int nm=std::min(mg.nthr_max,n/8+1);
+    for(int type=0;type<4;type++) for(int nt=1;nt<=nm;nt++) {
+        set_threads(mg,nt);
+        mg.calculate_rat();
+        for(ij=0;ij<p.mn;ij++) p.z[ij]=z0[ij];
+        for(k=0;k<2;k++) {
+            if(type==3) mg.fmg_pre();
+            else mg.v_cycle(type==2?2:1,type==2?2:1,2,type==1);
+        }
+        dvec u(p.z,p.z+p.mn);
+        u.push_back(mg.mds());
+        if(nt==1) ref=u;
+        else check("exact agreement between numbers of threads",u==ref?0:1,p,-1);
+    }
+}
+
 /** Tests all of the operations on all of the levels for a given problem. */
 template<class P>
 void test_class(int m,int n,bool x_prd,bool y_prd,char gs_mode) {
@@ -294,13 +395,7 @@ void test_class(int m,int n,bool x_prd,bool y_prd,char gs_mode) {
     tgmg<P,double,double> mg(p,p.b,p.z);
     mg.verbose=0;
 
-    // Use as many threads as possible, since small grids would not otherwise
-    // test the threading
-    mg.nthr_smooth=mg.nthr_r=mg.nthr_simp=mg.nthr_max;
-    for(int l=0;l<mg.ml;l++) {
-        tgmg_level<double,double> &g=*mg.mg[l];
-        g.nthr_smooth=g.nthr_r=g.nthr_t=g.nthr_simp=g.nthr_max;
-    }
+    set_threads(mg,mg.nthr_max);
     mg.calculate_rat();
 
     dmat D=dense(p,m,n,x_prd,y_prd);
@@ -328,8 +423,13 @@ void test_class(int m,int n,bool x_prd,bool y_prd,char gs_mode) {
         check("rat",err,p,l);
 
         // Test restriction and interpolation
-        if(l==0) test_restrict(mg,h,D,T,p,l);
-        else test_restrict(*mg.mg[l-1],h,D,T,p,l);
+        if(l==0) {
+            test_restrict(mg,h,D,T,p,l);
+            test_passes(mg,h,D,T,p,l);
+        } else {
+            test_restrict(*mg.mg[l-1],h,D,T,p,l);
+            test_passes(*mg.mg[l-1],h,D,T,p,l);
+        }
         dvec y(h.y,h.y+mnf);
         for(k=0;k<h.mn;k++) h.z[k]=rnd();
         for(i=0;i<mnf;i++) for(k=0;k<h.mn;k++) y[i]+=T[i][k]*h.z[k];
@@ -366,6 +466,102 @@ void test_accuracy() {
     }
 }
 
+/** A vector with two components. The library should only need the operators that
+ * are given here, which are not marked as const. */
+struct min_vec {
+    double x,y;
+    min_vec() {}
+    min_vec(double x_) : x(x_), y(x_) {}
+    min_vec(double x_,double y_) : x(x_), y(y_) {}
+    min_vec operator+(min_vec v) {return min_vec(x+v.x,y+v.y);}
+    min_vec operator-(min_vec v) {return min_vec(x-v.x,y-v.y);}
+    void operator+=(min_vec v) {x+=v.x;y+=v.y;}
+};
+inline min_vec operator*(double e,min_vec v) {return min_vec(e*v.x,e*v.y);}
+inline double mod_sq(min_vec v) {return v.x*v.x+v.y*v.y;}
+
+/** A diagonal matrix to go with the vector, also with as few operators as
+ * possible. */
+struct min_mat {
+    double x,y;
+    min_mat() {}
+    min_mat(double x_) : x(x_), y(x_) {}
+    min_mat(double x_,double y_) : x(x_), y(y_) {}
+    min_mat operator+(min_mat v) {return min_mat(x+v.x,y+v.y);}
+    min_vec operator*(min_vec v) {return min_vec(x*v.x,y*v.y);}
+    void operator+=(min_mat v) {x+=v.x;y+=v.y;}
+};
+inline min_mat operator*(double e,min_mat v) {return min_mat(e*v.x,e*v.y);}
+inline min_mat operator/(double e,min_mat v) {return min_mat(e/v.x,e/v.y);}
+
+typedef tgmg_matrix<min_vec,min_mat> min_matrix;
+
+/** A complete problem class that uses these data types. */
+struct min_prob {
+    min_matrix &p;
+    const int m,n,mn;
+    const bool x_prd,y_prd;
+    const char gs_mode;
+    const double acc;
+    min_vec *z,*b;
+    min_prob(min_matrix &p_) : p(p_), m(p.m), n(p.n), mn(p.mn), x_prd(p.x_prd),
+        y_prd(p.y_prd), gs_mode(p.gs_mode), acc(1e-20), z(p.z), b(p.b) {}
+    min_mat a_dl(int i,int ij) {return p.a_dl(i,ij);}
+    min_mat a_dc(int i,int ij) {return p.a_dc(i,ij);}
+    min_mat a_dr(int i,int ij) {return p.a_dr(i,ij);}
+    min_mat a_cl(int i,int ij) {return p.a_cl(i,ij);}
+    min_mat a_cc(int i,int ij) {return p.a_cc(i,ij);}
+    min_mat a_cr(int i,int ij) {return p.a_cr(i,ij);}
+    min_mat a_ul(int i,int ij) {return p.a_ul(i,ij);}
+    min_mat a_uc(int i,int ij) {return p.a_uc(i,ij);}
+    min_mat a_ur(int i,int ij) {return p.a_ur(i,ij);}
+    min_vec inv_cc(int i,int ij,min_vec v) {return p.inv_cc(i,ij,v);}
+    min_vec mul_a(int i,int ij) {return p.mul_a(i,ij);}
+};
+
+/** Solves a problem using each type of cycle. */
+template<class P,class V,class M>
+void all_cycles(tgmg<P,V,M> &mg) {
+    mg.verbose=0;
+    set_threads(mg,mg.nthr_max);
+    mg.calculate_rat();
+    mg.clear_z();
+    mg.v_cycle();
+    mg.v_cycle(1,1,20,true);
+    mg.fmg_pre();
+}
+
+/** Tests using custom data types, by solving two different problems at the same
+ * time, and comparing with solving each one separately. */
+void test_custom_types(int m,int n,bool x_prd,bool y_prd,char gs_mode) {
+    matrix_prob p1(m,n,x_prd,y_prd,gs_mode),p2(m,n,x_prd,y_prd,gs_mode);
+    min_matrix p(m,n,x_prd,y_prd);
+    int k,ij;
+    p.gs_mode=gs_mode;
+    for(ij=0;ij<p.mn;ij++) {
+        const int i=ij%m,j=ij/m;
+        for(k=0;k<9;k++) p.a(i,j,k%3-1,k/3-1)=min_mat(p1.a(i,j,k%3-1,k/3-1),
+                                                      p2.a(i,j,k%3-1,k/3-1));
+        p.b[ij]=min_vec(p1.b[ij]=rnd(),p2.b[ij]=rnd());
+    }
+    tgmg<matrix_prob> mg1(p1,p1.b,p1.z),mg2(p2,p2.b,p2.z);
+    all_cycles(mg1);
+    all_cycles(mg2);
+
+    // Test both a class that uses one of the base classes and one that does not
+    min_prob pp(p);
+    for(k=0;k<2;k++) {
+        if(k==0) {tgmg<min_matrix> mg(p,p.b,p.z);all_cycles(mg);}
+        else {tgmg<min_prob,min_vec,min_mat> mg(pp,p.b,p.z);all_cycles(mg);}
+        double e=0;
+        for(ij=0;ij<p.mn;ij++) {
+            const double d=fabs(p.z[ij].x-p1.z[ij])+fabs(p.z[ij].y-p2.z[ij]);
+            if(!(d<=e)) e=d;
+        }
+        check("custom data types",e,p1,-1);
+    }
+}
+
 int main() {
 
     // Limit the number of threads. The grids are small, so using more makes the
@@ -374,6 +570,8 @@ int main() {
     if(omp_get_max_threads()>8) omp_set_num_threads(8);
 #endif
     test_accuracy();
+    for(int q=0;q<8;q++) for(int m=5;m<20;m+=7)
+        test_custom_types(m,29-m,q&1,q&2,q&4?2:0);
 
     // Test all small grids, and then long thin grids, which become one grid
     // point wide on the coarser levels
@@ -390,6 +588,15 @@ int main() {
         // Test some larger grids with more levels, where uneven cells at the end
         // of the grid are coarsened several times
         for(m=13;m<=40;m++) test_problem(m,53-m,x_prd,y_prd,gs_mode);
+
+        // Test every number of rows, for all of the ways that they can be divided
+        // between the threads. This does not depend on the problem class, so use
+        // each one in turn.
+        if(gs_mode==0) for(n=1;n<=80;n++) switch((n+q)%3) {
+            case 0: test_threads<full_prob>(9,n,x_prd,y_prd);break;
+            case 1: test_threads<nine_prob>(12,n,x_prd,y_prd);break;
+            case 2: test_threads<matrix_prob>(15,n,x_prd,y_prd);
+        }
     }
     printf("%d tests, %d failures\n",tests,fails);
     return fails==0?0:1;

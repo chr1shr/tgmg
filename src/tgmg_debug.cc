@@ -63,8 +63,9 @@ bool tgmg<S,V,M>::sym_check(int ij,int ij2,M a,M a2,const char* p,const char* p2
 }
 
 /** Checks that the mul_a routine in the problem class is consistent with the
- * specification of individual matrix terms. This routine has to clear the
- * solution array. */
+ * specification of individual matrix terms, along with the mul_a_rows routine if
+ * there is one. It also checks that the inv_cc routine is the inverse of the central
+ * matrix term. This routine has to clear the solution array. */
 template<class S,class V,class M>
 void tgmg<S,V,M>::check_consistent() {
     bool cons=true,ll,rr;
@@ -99,6 +100,13 @@ void tgmg<S,V,M>::check_consistent() {
             cons&=cons_check(i,ij,uij,q.a_uc(i,ij),"uc");
             if(rr) cons&=cons_check(i,ij,uij+ri,q.a_ur(i,ij),"ur");
         }
+
+        // Test the inverse of the central matrix entry
+        V dv=q.a_cc(i,ij)*q.inv_cc(i,ij,V(1.))-V(1.);
+        if(mod_sq(dv)>1e-10) {
+            printf("inv_cc at (%d,%d) is not the inverse of a_cc\n",i,j);
+            cons=false;
+        }
     }
     printf("The mul_a routine is %sconsistent with the matrix terms\n",cons?"":"not ");
 }
@@ -114,9 +122,18 @@ void tgmg<S,V,M>::check_consistent() {
  * \return Whether the matrix entry is consistent or not. */
 template<class S,class V,class M>
 bool tgmg<S,V,M>::cons_check(int i,int ij,int ij2,M a,const char* p) {
-    z[ij2]=V(1.);V v=a*V(1.),v2=q.mul_a(i,ij),dv=v2-v;z[ij2]=0.;
+    const char *f="mul_a";
+    z[ij2]=V(1.);
+    V v=a*V(1.),v2=q.mul_a(i,ij),dv=v2-v;
+    if(mod_sq(dv)<=q.acc&&i>0&&i<m-1&&ij>=m&&ij<mn-m) {
+
+        // The product is calculated differently away from the edge of the grid
+        v2=tgmg_update_type<S,V,M>::product(q,z,i,ij);dv=v2-v;
+        f="mul_a_rows";
+    }
+    z[ij2]=0.;
     if(mod_sq(dv)>q.acc) {
-        printf("a_%s at (%d,%d)=%.10g but mul_a gives %.10g\n",p,ij%m,ij/m,v,v2);
+        printf("a_%s at (%d,%d)=%.10g but %s gives %.10g\n",p,ij%m,ij/m,v,f,v2);
         return false;
     }
     return true;

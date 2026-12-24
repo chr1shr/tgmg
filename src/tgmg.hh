@@ -60,6 +60,7 @@ inline F tgmg_accuracy(F typical,F mult=1e4) {
 }
 
 #include "tgmg_problem.hh"
+#include "tgmg_update.hh"
 
 /** \brief Describes how the grid points in one direction are coarsened.
  *
@@ -186,6 +187,8 @@ inline void tgmg_coarsen::stencil(int c,tgmg_stencil &s) const {
     }
 }
 
+template<class V,class M> class tgmg_level;
+
 /** \brief Template representing a level of a multigrid hierarchy. */
 template<class S,class V,class M>
 class tgmg_base {
@@ -246,19 +249,23 @@ class tgmg_base {
          * neighboring strip. Each is only ever set and unset by one thread
          * within one parallel region, as OpenMP requires. */
         omp_lock_t* ol;
-        /** The class destructor destroys the OpenMP locks. */
-        ~tgmg_base() {
-            if(ol!=NULL) {
-                for(int k=0;k<num_l;k++) omp_destroy_lock(ol+k);
-                delete [] ol;
-            }
-        }
         inline void lock(int t) {omp_set_lock(ol+t);}
         inline void unlock(int t) {omp_unset_lock(ol+t);}
 #else
         inline void lock(int t) {}
         inline void unlock(int t) {}
 #endif
+        /** The class destructor frees the memory for the rows that each thread
+         * works on, and destroys the OpenMP locks. */
+        ~tgmg_base() {
+            delete [] w;
+#ifdef _OPENMP
+            if(ol!=NULL) {
+                for(int k=0;k<num_l;k++) omp_destroy_lock(ol+k);
+                delete [] ol;
+            }
+#endif
+        }
         tgmg_base(S &q_,const tgmg_coarsen &cx_,const tgmg_coarsen &cy_,const char gs_mode_,V* b_,V* z_)
             : cx(cx_), cy(cy_), m(cx.m), n(cy.m), mn(tgmg_grid_points(m,n)), sm(cx.sm), sn(cy.sm),
             x_prd(cx.prd), y_prd(cy.prd), gs_mode(gs_mode_), mn_inv(1./mn),
@@ -290,12 +297,16 @@ class tgmg_base {
             nthr_max=nthr_smooth=nthr_r=nthr_t=nthr_simp=1;
             num_l=0;
 #endif
+            nthr_w=nthr_max;
+            w=new V[static_cast<size_t>(9)*nthr_w*m];
         }
         void jacobi();
         void zero_jacobi();
         void gauss_seidel();
         void gauss_seidel_reverse();
         void gauss_seidel_from_zero();
+        template<bool zero> void down_pass(int cyc);
+        void up_pass(tgmg_level<V,M> *h,int cyc,bool symmetric);
         void sor(double omega);
         inline double l2_error() {return mds()*mn_inv;}
         double mds();
@@ -303,6 +314,7 @@ class tgmg_base {
         void rat();
         void b_to_z();
         void clear_z();
+        void clear_arrays();
         /** Outputs the solution field to a file.
          * \param[in] filename the name of the file to write to. */
         inline void output_z(const char *filename) {
@@ -387,15 +399,34 @@ class tgmg_base {
             return static_cast<int>(static_cast<size_t>(t)*n/nt)*m;
         }
         void output(const char *filename,V *ff,double ax,double dx,double ay,double dy);
-        void r_double_line_set(V* cp,int ij);
-        void r_double_line_add(V* cp,int ij);
-        void r_line_set(V* cp,int ij);
-        void r_line_add(V* cp,int ij);
-        void r_split_line(V* cp,V* ce,int ij,double w);
+        /** The formulas for updating the points away from the edge of the grid. */
+        typedef tgmg_update_type<S,V,M> upd;
+        /** The number of threads that there is working memory for. */
+        int nthr_w;
+        /** Working memory that holds nine rows for each thread. */
+        V* w;
+        /** Updates a grid point using the general formula.
+         * \param[in] i the horizontal co-ordinate of the grid point.
+         * \param[in] ij the grid point index. */
+        inline void gs_point(int i,int ij) {
+            z[ij]=q.inv_cc(i,ij,b[ij]-q.mul_a(i,ij));
+        }
+        bool row_range(int ne,int &t,int &js,int &je);
+        template<bool zero> void sweep(tgmg_level<V,M> *h,bool down);
+        void sweep_reverse(tgmg_level<V,M> *h);
+        template<int kind> void gs_pair(int j,int ne);
+        template<int kind> void gs_edge_row(int j);
+        template<int kind,int K> TGMG_FLATTEN void gs_rows(int j);
+        template<bool zero> void gs_pair_res(int j,int ne,V *e);
+        TGMG_FLATTEN void res_row(int j,V *r);
+        void r_row(V *r,V *u);
+        void r_add(V *cp,V *u,double f,bool set);
+        void r_pair(int j,V *re,V *wp,bool set0,bool set1);
+        void r_tail(V *wp);
         void rat_line(M* tp,int j);
         void rat_point(M*& tp,int i,int j,int wy);
         void rat_general(M*& tp,int i,int j);
-        void compute_rat(M*& tp,int i,int ij);
+        TGMG_FLATTEN void compute_rat(M*& tp,int i,int ij);
         void compute_rat_bdry(M*& tp,unsigned int w,int i,int ij);
 };
 
@@ -443,6 +474,10 @@ class tgmg_level : public tgmg_base<tgmg_level<V,M>,V,M> {
             delete [] b;
         }
         void apply_t();
+        /** Interpolates a pair of rows to the parent grid.
+         * \param[in] j the first row on the parent grid. */
+        inline void t_pair(int j) {t_double_line(y+j*um,z+(j>>1)*m);}
+        void t_tail();
         /** Returns a pointer to the ten stored matrix entries for a grid
          * point. The index can exceed the range of an integer. */
         inline M* sp(int ij) {return s+static_cast<size_t>(10)*ij;}
@@ -458,6 +493,16 @@ class tgmg_level : public tgmg_base<tgmg_level<V,M>,V,M> {
         inline V inv_cc(int i,int ij,V v) {return sp(ij)[9]*v;}
         V mul_a(int i,int ij);
         V mul_a_narrow(int i,int ij);
+        /** Calculates the part of the product of the matrix and the solution that
+         * comes from the rows above and below a grid point that is not on the edge
+         * of the grid.
+         * \param[in] i the horizontal index of the grid point.
+         * \param[in] ij the overall index of the grid point. */
+        inline V mul_a_rows(int i,int ij) {
+            M *e=sp(ij);
+            V *f=z+ij;
+            return *e*f[-m-1]+e[1]*f[-m]+e[2]*f[1-m]+e[6]*f[m-1]+e[7]*f[m]+e[8]*f[m+1];
+        }
         void print_rat();
         /** Applies Gauss--Seidel sweeps during the first part of the V-cycle,
          * when it is necessary to also set the solution array to zero. If the
@@ -605,6 +650,8 @@ class tgmg : public tgmg_base<S,V,M> {
         using tgmg_base<S,V,M>::gauss_seidel_reverse;
         using tgmg_base<S,V,M>::sor;
         using tgmg_base<S,V,M>::zero_jacobi;
+        using tgmg_base<S,V,M>::up_pass;
+        using tgmg_base<S,V,M>::gs_mode;
         using tgmg_base<S,V,M>::apply_r;
         using tgmg_base<S,V,M>::nthr_max;
         using tgmg_base<S,V,M>::nthr_smooth;
@@ -762,7 +809,7 @@ class tgmg : public tgmg_base<S,V,M> {
         void bottom_solve(int hcyc_bottom,bool symmetric);
         void direct_factor();
         void direct_solve();
-        void v_cycle_internal(int level,int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric);
+        void v_cycle_internal(int level,bool zero,int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric);
         void set_threads(int l,int type,int nthr);
         void do_thread_trial(int l,int type);
         inline double iters_and_error(int type,int iters,double omega,int cyc_down,int cyc_up,int hcyc_bottom) {
