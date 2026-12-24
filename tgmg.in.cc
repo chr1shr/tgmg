@@ -10,7 +10,7 @@
  * \param[in] z_ a pointer to the solution array. */
 template<class S,class V,class M>
 tgmg<S,V,M>::tgmg(S &q_,V* b_,V* z_) : tgmg_base<S,V,M>(q_,tgmg_coarsen(q_.m,q_.x_prd),tgmg_coarsen(q_.n,q_.y_prd),q_.gs_mode,b_,z_), ml(0),
-    verbose(1), conv_rate(std::numeric_limits<double>::max()), next_tune_time(-1.) {
+    ml_total(0), direct(NULL), verbose(1), conv_rate(std::numeric_limits<double>::max()), next_tune_time(-1.) {
     int am=sm,an=sn;
     const tgmg_coarsen *ux=&this->cx,*uy=&this->cy;
     V* y=z_;
@@ -32,14 +32,15 @@ tgmg<S,V,M>::tgmg(S &q_,V* b_,V* z_) : tgmg_base<S,V,M>(q_,tgmg_coarsen(q_.m,q_.
         (ml==0?c:mg[ml-1]->c)=mg[ml]->b;
         (ml==0?t:mg[ml-1]->t)=mg[ml]->s;
         y=mg[ml]->z;
-        ml++;
+        ml_total=++ml;
     }
 }
 
 /** The multigrid destructor frees the memory used for the grid hierarchy. */
 template<class S,class V,class M>
 tgmg<S,V,M>::~tgmg() {
-    while(ml>0) delete mg[--ml];
+    delete direct;
+    while(ml_total>0) delete mg[--ml_total];
 }
 
 /** Prints the grid hierarchy. */
@@ -54,6 +55,8 @@ void tgmg<S,V,M>::print_hierarchy() {
         if(l==ml-1) printf("-,%d,%d}\n",mg[l]->nthr_t,mg[l]->nthr_simp);
         else printf("%d,%d,%d}\n",mg[l]->nthr_r,mg[l]->nthr_t,mg[l]->nthr_simp);
     }
+    if(direct!=NULL) printf("# Direct solver : %d unknowns, null space dimension %d\n",
+                            direct->N,direct->nnull);
 }
 
 /** Calculates the sum of squares of residuals. Each row is summed by one
@@ -375,6 +378,13 @@ bool tgmg<S,V,M>::solve(int type,tgmg_predict &tp,double omega,int cyc_down,int 
  *                      the Gauss--Seidel sweeps in reverse order. */
 template<class S,class V,class M>
 void tgmg<S,V,M>::v_cycle(int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric) {
+
+    // If the top level is small enough to solve exactly, then nothing else is
+    // needed
+    if(ml==0&&direct!=NULL) {
+        direct_solve();
+        return;
+    }
     for(int j=0;j<cyc_down;j++) gauss_seidel();
 
     // Only do the bulk of the V-cycle if levels are actually defined
@@ -382,7 +392,7 @@ void tgmg<S,V,M>::v_cycle(int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric
 
         // Propagate the solution down the hierarchy, smoothing at each step
         apply_r();
-        mg[0]->down_gs_iterations(cyc_down);
+        if(ml>1) mg[0]->down_gs_iterations(cyc_down);
         v_cycle_internal(0,cyc_down,cyc_up,hcyc_bottom,symmetric);
         mg[0]->apply_t();
     }
@@ -411,14 +421,28 @@ void tgmg<S,V,M>::v_cycle_internal(int level,int cyc_down,int cyc_up,int hcyc_bo
         mg[i]->apply_r();
     }
 
-    // Carry out smoothing sweeps on the bottom level
-    mg[ml-1]->down_gs_iterations(hcyc_bottom);
-    mg[ml-1]->up_gs_iterations(hcyc_bottom,symmetric);
+    // Solve on the bottom level
+    bottom_solve(hcyc_bottom,symmetric);
 
     // Propagate the solution up the hierarchy, smoothing at each step
     for(i=ml-1;i>level;i--) {
         mg[i]->apply_t();
         mg[i-1]->up_gs_iterations(cyc_up,symmetric);
+    }
+}
+
+/** Solves the linear system on the bottom level of the grid hierarchy, either
+ * exactly or by using Gauss--Seidel sweeps.
+ * \param[in] hcyc_bottom half the number of Gauss--Seidel sweeps to apply. This
+ *                        is not used for the exact solve.
+ * \param[in] symmetric whether to do half of the Gauss--Seidel sweeps in
+ *                      reverse order. */
+template<class S,class V,class M>
+void tgmg<S,V,M>::bottom_solve(int hcyc_bottom,bool symmetric) {
+    if(direct!=NULL) direct_solve();
+    else {
+        mg[ml-1]->down_gs_iterations(hcyc_bottom);
+        mg[ml-1]->up_gs_iterations(hcyc_bottom,symmetric);
     }
 }
 
@@ -444,9 +468,8 @@ void tgmg<S,V,M>::fmg_pre(int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric
             mg[i]->apply_r();
         }
 
-        // Carry out smoothing sweeps on the bottom level
-        mg[ml-1]->down_gs_iterations(hcyc_bottom);
-        mg[ml-1]->up_gs_iterations(hcyc_bottom,symmetric);
+        // Solve on the bottom level
+        bottom_solve(hcyc_bottom,symmetric);
 
         // Propagate the solution up the hierarchy, applying a partial V-cycle
         // at each step
@@ -466,12 +489,14 @@ void tgmg<S,V,M>::fmg_pre(int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric
 }
 
 /** Sets up the matrix entries on all grids by recursively conjugating with the
- * restriction and interpolation operators. */
+ * restriction and interpolation operators. If the direct solver is used, then
+ * the matrix on the coarsest grid is factorized. */
 template<class S,class V,class M>
 void tgmg<S,V,M>::calculate_rat() {
     if(ml>0) {
         rat();for(int l=0;l<ml-1;l++) mg[l]->rat();
     }
+    if(direct!=NULL) direct_factor();
 }
 
 /** Tunes the number of threads used in the multigrid hierarchy by performing timing tests.
@@ -1010,3 +1035,5 @@ void tgmg_base<S,V,M>::output_res(const char* filename,double ax,double dx,doubl
     output(filename,r,ax,dx,ay,dy);
     delete [] r;
 }
+
+#include "tgmg_direct.cc"

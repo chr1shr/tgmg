@@ -22,6 +22,10 @@ const int max_fmg_loops=1000;
 /** The number of grid points at which to stop introducing coarser grids. */
 const int tgmg_grid_min=10;
 
+/** The default for the maximum number of grid points to solve exactly, if the
+ * direct solver is used. */
+const int tgmg_direct_points=300;
+
 /** If a grid direction does not divide evenly then the end cell on the coarser
  * grid is narrower than the others. When its width relative to the other cells
  * would be below this threshold, it is merged into the neighboring cell. */

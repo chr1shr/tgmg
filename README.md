@@ -32,9 +32,11 @@ during the compilation procedure. The following documentation assumes you are
 familiar with the Linux/Mac/Cygwin
 [command-line interface](https://en.wikipedia.org/wiki/Command-line_interface).
 
-The code does not have any dependencies, although it can output data in a
-binary format that can be read by the freeware plotting program
-[Gnuplot](http://www.gnuplot.info).
+The code does not have any required dependencies, although it can output data in
+a binary format that can be read by the freeware plotting program
+[Gnuplot](http://www.gnuplot.info). It can also use
+[LAPACK](https://www.netlib.org/lapack/) to [solve exactly on the coarsest
+grid](#solving-exactly-on-the-coarsest-grid).
 
 To compile the code it is necessary to create a common configuration file
 called **config.mk** in the parent directory where the **tgmg** repository is
@@ -56,6 +58,10 @@ On a Windows computer with Cygwin installed, type
 ```Shell
 cp config/config.mk.win_cw ../config.mk
 ```
+The **lp_lflags** variable in this file contains the flags for linking to LAPACK.
+If LAPACK is not available, then leave this variable blank, and everything will
+be built without it.
+
 After this, the code examples can be compiled by typing
 ```Shell
 make
@@ -64,6 +70,7 @@ The multigrid operators can be tested on a range of small grids by typing
 ```Shell
 make check
 ```
+This also tests the exact solver if LAPACK is available.
 
 ## Finite-difference example
 The example program **pfd_test.cc** demonstrates using the library to solve the
@@ -227,6 +234,79 @@ they are separately specified to increase computational efficiency. The
 **poisson_fd** class contains other members that are specific to the
 finite-difference implementation (*e.g.* hcc, hxx). In general, these problem
 classes can contain many other types of functions and data.
+
+## Solving exactly on the coarsest grid
+By default, TGMG applies Gauss–Seidel sweeps on the coarsest grid, which usually
+has around 5 &times; 5 points. This works well for many problems, such as the
+Poisson equation. However, for some problems the sweeps diverge on very coarse
+grids, even though they work well on the finer ones. Examples are the Helmholtz
+equation, and equations where advection is much stronger than diffusion. For
+these cases, TGMG can stop at a larger grid and solve the linear system there
+exactly, using the LU factorization for banded matrices in LAPACK. To do this,
+add one line before the call to **setup()**:
+```C++
+    mg.use_direct_solver();
+    mg.setup();
+```
+The hierarchy then stops at the first grid that has 300 points or fewer, such as
+17 &times; 17. A different limit can be given as an argument, *e.g.*
+**mg.use_direct_solver(1100)** for a 33 &times; 33 grid. If the original grid is
+within the limit, then a single V-cycle gives the exact solution. The matrix is
+factorized each time that **setup()** or **calculate_rat()** is called.
+
+The coarsest grid must still be fine enough to represent the solution. If the
+V-cycles do not converge, then increasing the limit may help, but for the
+Helmholtz equation with many wavelengths across the grid, V-cycles do not
+converge even with a large limit.
+
+To use this feature, compile with the **TGMG_LAPACK** macro defined, and link to
+LAPACK:
+```Shell
+g++ -fopenmp -O3 -DTGMG_LAPACK -o my_program my_program.cc -llapack -lblas
+```
+If the macro is not defined, then the library doesn't refer to LAPACK at all, and
+calling **use_direct_solver()** stops the program with an error message.
+
+### Singular linear systems
+Some linear systems do not have a unique solution. A common example is
+&nabla;&sup2;u=f with Neumann boundary conditions, where any constant can be
+added to u, and there is only a solution if f satisfies a constraint. The exact
+solver detects these cases automatically. It finds all of the vectors in the null
+space of the coarse matrix, removes the part of the source term that has no
+solution, and returns the solution that has no component in the null space. This
+also works when there are several null vectors, such as the translations and
+rotation in linear elasticity.
+
+If f does not satisfy the constraint, then the sweeps make u drift by a constant
+in each V-cycle, and they also change its shape. The exact solver makes both of
+these effects much smaller, but the sweeps on the finer grids still contribute
+to them. It is therefore best to make f satisfy the constraint, by subtracting a
+constant from it.
+
+### Custom data types
+The exact solver works with **float**, **double**, and their **std::complex**
+versions. To use it with another data type, define a specialization of
+**tgmg_lapack_type** that describes how to access its components. For example,
+for a problem with two unknowns at each grid point, using a **vec** class with
+members x and y, and a **mat** class with members a, b, c, and d:
+```C++
+template<> struct tgmg_lapack_type<vec> {
+    typedef double scalar;
+    static const int size=2;
+    static inline double get(const vec &v,int i,int j) {return i==0?v.x:v.y;}
+    static inline void set(vec &v,int i,double e) {(i==0?v.x:v.y)=e;}
+};
+template<> struct tgmg_lapack_type<mat> {
+    typedef double scalar;
+    static const int size=2;
+    static inline double get(const mat &m,int i,int j) {
+        return i==0?(j==0?m.a:m.b):(j==0?m.c:m.d);
+    }
+};
+```
+If the vector type has more components than there are rows in the matrix type,
+then it is treated as several source terms for the same linear system. The
+program **direct_test.cc** contains examples of this.
 
 ## Other test problems
 The program **pfd_time** measures the time for the TGMG library to solve the

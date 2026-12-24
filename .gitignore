@@ -5,6 +5,7 @@ tgmg.cc
 *.o
 *.a
 *~
+direct_test
 mpcg_test
 op_test
 pfd_test

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <complex>
 #include <limits>
+#include <vector>
 #ifdef _OPENMP
 #include "omp.h"
 #endif
@@ -335,6 +336,24 @@ class tgmg_base {
             if(symmetric) for(int i=0;i<cyc;i++) gauss_seidel_reverse();
             else for(int i=0;i<cyc;i++) gauss_seidel();
         }
+        /** Returns a matrix entry for a grid point, using the numbering of the
+         * stored matrix entries.
+         * \param[in] k the entry to consider.
+         * \param[in] i the horizontal co-ordinate of the grid point.
+         * \param[in] ij the grid point index. */
+        inline M a_entry(int k,int i,int ij) {
+            switch(k) {
+                case 0: return q.a_dl(i,ij);
+                case 1: return q.a_dc(i,ij);
+                case 2: return q.a_dr(i,ij);
+                case 3: return q.a_cl(i,ij);
+                case 4: return q.a_cc(i,ij);
+                case 5: return q.a_cr(i,ij);
+                case 6: return q.a_ul(i,ij);
+                case 7: return q.a_uc(i,ij);
+                default: return q.a_ur(i,ij);
+            }
+        }
     protected:
         /** A reference to the multigrid setup class. */
         S &q;
@@ -374,24 +393,6 @@ class tgmg_base {
         void rat_line(M* tp,int j);
         void rat_point(M*& tp,int i,int j,int wy);
         void rat_general(M*& tp,int i,int j);
-        /** Returns a matrix entry for a grid point, using the numbering of the
-         * stored matrix entries.
-         * \param[in] k the entry to consider.
-         * \param[in] i the horizontal co-ordinate of the grid point.
-         * \param[in] ij the grid point index. */
-        inline M a_entry(int k,int i,int ij) {
-            switch(k) {
-                case 0: return q.a_dl(i,ij);
-                case 1: return q.a_dc(i,ij);
-                case 2: return q.a_dr(i,ij);
-                case 3: return q.a_cl(i,ij);
-                case 4: return q.a_cc(i,ij);
-                case 5: return q.a_cr(i,ij);
-                case 6: return q.a_ul(i,ij);
-                case 7: return q.a_uc(i,ij);
-                default: return q.a_ur(i,ij);
-            }
-        }
         void compute_rat(M*& tp,int i,int ij);
         void compute_rat_bdry(M*& tp,unsigned int w,int i,int ij);
 };
@@ -474,6 +475,105 @@ class tgmg_level : public tgmg_base<tgmg_level<V,M>,V,M> {
         void t_line_blend(V *yp,V *zp,V *zq,double w);
 };
 
+/** \brief Describes how a data type is represented by the scalar types that are
+ * used by LAPACK, for use in the direct solver.
+ *
+ * The standard types are supported already. To use the direct solver with a
+ * custom type, define a specialization of this template that contains
+ *
+ * - scalar, one of float, double, std::complex<float>, std::complex<double>,
+ * - size, the number of rows for a matrix type, or the number of components for
+ *   a vector type,
+ * - get(a,i,j), which returns the entry in row i and column j of a matrix, or
+ *   component i of a vector with j equal to zero,
+ * - set(a,i,v), which sets component i of a vector. This is not needed for
+ *   matrix types.
+ *
+ * If the vector type has more components than there are rows in the matrix type,
+ * then it is treated as several source terms for the same linear system. */
+template<class T>
+struct tgmg_lapack_type {
+    typedef double scalar;
+    static const int size=0;
+    static inline double get(const T &a,int i,int j) {return 0.;}
+    static inline void set(T &a,int i,double v) {}
+};
+
+/** \brief The description for types that are the same as a LAPACK scalar. */
+template<class T>
+struct tgmg_lapack_scalar {
+    typedef T scalar;
+    static const int size=1;
+    static inline T get(const T &a,int i,int j) {return a;}
+    static inline void set(T &a,int i,T v) {a=v;}
+};
+template<> struct tgmg_lapack_type<float> : public tgmg_lapack_scalar<float> {};
+template<> struct tgmg_lapack_type<double> : public tgmg_lapack_scalar<double> {};
+template<> struct tgmg_lapack_type<std::complex<float> > : public tgmg_lapack_scalar<std::complex<float> > {};
+template<> struct tgmg_lapack_type<std::complex<double> > : public tgmg_lapack_scalar<std::complex<double> > {};
+
+/** \brief Finds the real type that corresponds to a scalar type. */
+template<class F> struct tgmg_real {typedef F type;};
+template<class R> struct tgmg_real<std::complex<R> > {typedef R type;};
+
+/** \brief Solves the linear system on the coarsest grid exactly.
+ *
+ * This uses the banded LU factorization in LAPACK. The linear system can be
+ * singular, such as for the Poisson equation with Neumann boundary conditions,
+ * where any constant can be added to the solution. The class finds the null
+ * space of the matrix automatically. Any part of the source term that prevents
+ * there from being a solution is removed, and the solution that is computed has
+ * no component in the null space. */
+template<class V,class M>
+class tgmg_direct {
+    public:
+        /** The LAPACK scalar type. */
+        typedef typename tgmg_lapack_type<V>::scalar F;
+        /** The corresponding real type. */
+        typedef typename tgmg_real<F>::type R;
+        /** The number of rows in the matrix data type. */
+        const int ms;
+        /** The number of source terms that are represented by the vector data
+         * type. */
+        const int nrhs;
+        /** The total number of unknowns. */
+        int N;
+        /** The number of null vectors of the matrix. */
+        int nnull;
+        tgmg_direct(int ms_,int nrhs_) : ms(ms_), nrhs(nrhs_), N(0), nnull(0),
+            kl(0), lda(0), tol(0), ready(false) {}
+        template<class G> void factor(G &g,double ratio);
+        template<class G> void solve(G &g);
+    private:
+        /** The number of diagonals above and below the main diagonal. */
+        int kl;
+        /** The number of rows in the banded matrix storage. */
+        int lda;
+        /** The size of a matrix product that is treated as zero when looking
+         * for null vectors. */
+        R tol;
+        /** Whether the factorization has been computed. */
+        bool ready;
+        /** The position of the first unknown at each grid point. */
+        std::vector<int> pos;
+        /** The pivot information. */
+        std::vector<int> ip;
+        /** The factorization, in the LAPACK banded format. */
+        std::vector<F> ab;
+        /** The scaling factors for the rows and columns. */
+        std::vector<R> sc;
+        /** The null vectors of the scaled matrix. */
+        std::vector<F> nr;
+        /** The null vectors of the conjugate transpose of the scaled matrix. */
+        std::vector<F> nl;
+        /** Work space for the source terms and the solutions. */
+        std::vector<F> w;
+        template<class G> int neighbor(G &g,int i,int j,int k);
+        template<class G> int find_null(G &g,int p);
+        void orthonormalize(std::vector<F> &x,int p);
+        void project(const F *x,int p,F *y);
+};
+
 /** \brief Template representing the top level of a multigrid hierarchy. */
 template<class S,class V,class M>
 class tgmg : public tgmg_base<S,V,M> {
@@ -507,6 +607,12 @@ class tgmg : public tgmg_base<S,V,M> {
         using tgmg_base<S,V,M>::nthr_simp;
         /** The number of child grids in the multigrid hierarchy. */
         int ml;
+        /** The number of child grids that have been created. This can be larger
+         * than the number in the hierarchy if the direct solver is used. */
+        int ml_total;
+        /** The solver to use on the coarsest grid, or a null pointer to use
+         * smoothing sweeps. */
+        tgmg_direct<V,M> *direct;
         /** The verbosity level for status messages. */
         int verbose;
         /** The convergence rate (in digits per iteration) of the previous solve. */
@@ -539,6 +645,7 @@ class tgmg : public tgmg_base<S,V,M> {
 #endif
         }
         void calculate_rat();
+        void use_direct_solver(int max_points=tgmg_direct_points);
         void tune_threads(double res_factor=tgmg_default_resource_factor);
         void thread_speed_test(int l,int type,int &nthr,double lam);
         bool solve(int type,int per_loop,int max_loops,double omega=1,int cyc_down=1,int cyc_up=1,int hcyc_bottom=10);
@@ -646,6 +753,9 @@ class tgmg : public tgmg_base<S,V,M> {
     private:
         bool sym_check(int ij,int ij2,M a,M a2,const char* p,const char* p2);
         bool cons_check(int i,int ij,int ij2,M a,const char* p);
+        void bottom_solve(int hcyc_bottom,bool symmetric);
+        void direct_factor();
+        void direct_solve();
         void v_cycle_internal(int level,int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric);
         void set_threads(int l,int type,int nthr);
         void do_thread_trial(int l,int type);

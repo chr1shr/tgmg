@@ -4,11 +4,19 @@ include ../config.mk
 #List of the common source files
 objs=poisson_fd.o poisson_fem.o conj_grad.o mpcg_fem.o vpoiss_fem.o
 src=$(patsubst %.o,%.cc,$(objs))
-tgmg_src=tgmg_config.hh tgmg.hh tgmg.cc
-execs=pfd_test pfd_time pfem_test pfem_sym vpfem_test mpcg_test op_test
+tgmg_src=tgmg_config.hh tgmg.hh tgmg.cc tgmg_direct.cc
+execs=pfd_test pfd_time pfem_test pfem_sym vpfem_test mpcg_test
+tests=op_test
+
+#The direct solver needs LAPACK. If the linking flags for LAPACK are blank, then
+#everything is built without it.
+ifneq ($(strip $(lp_lflags)),)
+lp_iflags=-DTGMG_LAPACK
+tests+=direct_test
+endif
 
 #Makefile rules
-all: $(execs)
+all: $(execs) $(tests)
 
 lib: $(tgmg_src)
 
@@ -35,11 +43,14 @@ pfem_sym: pfem_sym.cc vpoiss_fem.o
 mpcg_test: mpcg_test.cc conj_grad.o mpcg_fem.o vpoiss_fem.o
 	$(cxx) $(cflags) -o $@ $^
 
-op_test: op_test.cc tgmg.cc tgmg.hh tgmg_config.hh tgmg_predict.hh
+op_test: op_test.cc $(tgmg_src) tgmg_predict.hh
 	$(cxx) $(cflags) -o $@ $<
 
-check: op_test
-	./op_test
+direct_test: direct_test.cc $(tgmg_src) tgmg_predict.hh
+	$(cxx) $(cflags) $(lp_iflags) -o $@ $< $(lp_lflags)
+
+check: $(tests)
+	for t in $(tests); do ./$$t || exit 1; done
 
 %.o: %.cc
 	$(cxx) $(cflags) -c $<
@@ -48,6 +59,6 @@ tgmg.cc: tgmg.in.cc tgmg_compile.pl
 	perl tgmg_compile.pl
 
 clean:
-	rm -f $(execs) $(objs)
+	rm -f $(execs) op_test direct_test $(objs)
 
 .PHONY: all check clean lib depend
