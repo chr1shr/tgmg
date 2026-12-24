@@ -2,7 +2,7 @@
 #define TGMGPP_CONFIG_HH
 
 /** The maximum number of grid levels to allocate storage space for. */
-const int tgmg_max_levels=16;
+const int tgmg_max_levels=32;
 
 const int jacobi_per_loop=100;
 const int max_jacobi_loops=400;
