@@ -9,6 +9,9 @@
 const double conj_grad_tol=std::numeric_limits<double>::epsilon()*1e3;
 const double conj_grad_tol_sq=conj_grad_tol*conj_grad_tol;
 
+/** The maximum number of iterations to perform before giving up. */
+const int conj_grad_max_iters=10000;
+
 /** Initializes the conjugate gradient solver class, setting constants and
  * allocating memory.
  * \param[in] dof_ the degrees of freedom. */
@@ -39,7 +42,11 @@ void conj_grad::solve_cg(bool verbose) {
 
     // Conjugate gradient algorithm
     while(rsq>conj_grad_tol_sq*dof) {
-        if(verbose) printf("# Iter %d, residual %g\n",k++,sqrt(rsq/dof));
+        if(verbose) printf("# Iter %d, residual %g\n",k,sqrt(rsq/dof));
+        if(k++==conj_grad_max_iters) {
+            fputs("Conjugate gradient solver did not converge\n",stderr);
+            return;
+        }
         mul_A(pk,zk);
         nu=rsq/dot(pk,zk);
         daxpy(nu,pk,x);
@@ -67,7 +74,11 @@ void conj_grad::solve_pre_cg(bool verbose) {
 
     // Conjugate gradient algorithm
     while(dot(rk,rk)>conj_grad_tol_sq*dof) {
-        if(verbose) printf("# Iter %d, residual %g\n",k++,sqrt(rsq/dof));
+        if(verbose) printf("# Iter %d, residual %g\n",k,sqrt(rsq/dof));
+        if(k++==conj_grad_max_iters) {
+            fputs("Conjugate gradient solver did not converge\n",stderr);
+            return;
+        }
         mul_A(pk,zk);
         nu=rsq/dot(pk,zk);
         daxpy(nu,pk,x);
