@@ -166,7 +166,14 @@ chosen to perform the different operations on that grid. The four numbers
 correspond to (1) Gauss–Seidel sweeps, (2) restriction, (3) interpolation, and
 (4) clearing arrays. Once the grid becomes too small, it is no longer
 advantageous to use threads, and the library switches to single-threaded
-operation.
+operation. The library only ever uses one thread or the maximum number, since
+switching between other numbers of threads can be slow.
+
+By default, OpenMP uses every hardware thread of the computer. If other programs
+are running at the same time, then even one of them can slow down all of the
+threads, and TGMG may choose to only use a single thread. To avoid this, leave
+some hardware threads free by setting the OMP_NUM_THREADS environment variable.
+The number of physical cores is usually a good choice.
 
 The library then prints out the square residual per grid point as the
 iterations progress. After eight iterations the error threshold has been

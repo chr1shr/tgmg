@@ -61,10 +61,22 @@ const double tgmg_time_group=1e-3;
  * thread number. */
 const double tgmg_time_max=3.2e-3;
 const double tgmg_f_bail_factor=3;
+/** The number of grid points per thread for which multithreading is likely to be
+ * worthwhile, used to make an initial guess before the threads are tuned. The
+ * GCC OpenMP library can start a parallel region much more quickly on Linux. */
+#ifdef __linux__
+const int tgmg_points_per_thread=512;
+#else
+const int tgmg_points_per_thread=4096;
+#endif
 #endif
 
 const double tgmg_retune_interval=3600.;
-const double tgmg_default_resource_factor=0.1;
+/** The default penalty for using more threads. When tuning, the time taken with
+ * k threads is multiplied by one plus k times this value. A small penalty
+ * avoids using threads where the benefit is too small to measure reliably, but
+ * a large one makes the V-cycles slower. */
+const double tgmg_default_resource_factor=0.03;
 
 /** A status value to return if a fatal error is encountered. */
 #define TGMGPP_ERROR 1

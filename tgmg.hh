@@ -262,14 +262,16 @@ class tgmg_base {
             b(b_), z(z_), c(NULL), q(q_), t(NULL) {
 #ifdef _OPENMP
 
-            // If OpenMP is available, do a heuristic calculation to guess an
-            // appropriate number of threads to use on this level
+            // If OpenMP is available, then guess whether to use all of the
+            // threads on this level, or one. Intermediate numbers are avoided,
+            // since if the number of threads changes from one parallel region
+            // to the next, then the OpenMP library may destroy threads and
+            // create new ones. This is slow, and the new threads can initially
+            // share the same processors.
             nthr_max=omp_get_max_threads();
             if(nthr_max>(n>>1)) nthr_max=n>1?n>>1:1;
-            nthr_smooth=thread_trunc(mn>>9);
-            nthr_r=thread_trunc(mn>>11);
-            nthr_t=thread_trunc(mn>>13);
-            nthr_simp=thread_trunc(mn>>15);
+            nthr_smooth=mn/tgmg_points_per_thread>=nthr_max?nthr_max:1;
+            nthr_r=nthr_t=nthr_simp=nthr_smooth;
 
             // If the strip-based Gauss-Seidel routines are being used, then
             // create one OpenMP lock per thread. They are left unset here:
@@ -362,9 +364,6 @@ class tgmg_base {
          * \param[in] nt the total number of strips. */
         inline int strip_start(int t,int nt) {
             return static_cast<int>(static_cast<size_t>(t)*n/nt)*m;
-        }
-        inline int thread_trunc(int v) {
-            return v>=1?(v<=nthr_max?v:nthr_max):1;
         }
         void output(const char *filename,V *ff,double ax,double dx,double ay,double dy);
         void r_double_line_set(V* cp,int ij);

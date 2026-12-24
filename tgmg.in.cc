@@ -22,6 +22,11 @@ tgmg<S,V,M>::tgmg(S &q_,V* b_,V* z_) : tgmg_base<S,V,M>(q_,tgmg_coarsen(q_.m,q_.
             exit(TGMGPP_ERROR);
         }
         mg[ml]=new tgmg_level<V,M>(*ux,*uy,this->gs_mode,y);
+
+        // If the level is too small to use as many threads as this one, then
+        // only use one, so that the number of threads doesn't change
+        if(mg[ml]->nthr_max!=nthr_max)
+            mg[ml]->nthr_smooth=mg[ml]->nthr_r=mg[ml]->nthr_t=mg[ml]->nthr_simp=1;
         ux=&mg[ml]->cx;am=ux->sm;
         uy=&mg[ml]->cy;an=uy->sm;
         (ml==0?c:mg[ml-1]->c)=mg[ml]->b;
