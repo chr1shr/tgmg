@@ -218,6 +218,10 @@ class tgmg_base {
             return b[ij]-q.mul_a(i,ij)-q.a_cc(i,ij)*z[ij];
         }
     private:
+        /** Copying is disabled, since the class owns dynamically allocated
+         * memory and OpenMP locks. These functions are not defined. */
+        tgmg_base(const tgmg_base &);
+        tgmg_base& operator=(const tgmg_base &);
         /** Returns the number of threads to request for the strip-based
          * Gauss--Seidel routines, which need one lock per thread. */
         inline int strip_threads() {
