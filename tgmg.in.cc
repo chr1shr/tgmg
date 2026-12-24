@@ -948,6 +948,6 @@ void tgmg_base<S,V,M>::output_res(const char* filename,double ax,double dx,doubl
     for(int j=0;j<mn;j+=m) {
         for(int i=0,ij=j;i<m;i++,ij++) r[ij]=res(i,ij);
     }
-    output(filename,r,ax,dx,ax,dy);
+    output(filename,r,ax,dx,ay,dy);
     delete [] r;
 }
