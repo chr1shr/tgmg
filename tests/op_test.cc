@@ -442,12 +442,89 @@ void test_class(int m,int n,bool x_prd,bool y_prd,char gs_mode) {
     check("stencil requests",p.bad,p,-1);
 }
 
+/** Tests applying a V-cycle as a preconditioner. It should match a V-cycle that starts
+ * from an array that has been set to zero, and all of the pointers should be the same
+ * afterward.
+ * \param[in] mg the multigrid solver.
+ * \param[in] q the problem class that it uses.
+ * \param[in] p the problem class to describe in any error messages.
+ * \param[in] in the source term.
+ * \param[in] cyc the number of sweeps.
+ * \param[in] symmetric whether to use a symmetric V-cycle.
+ * \param[out] out the result. */
+template<class T,class Q,class P>
+void test_precondition(T &mg,Q &q,P &p,const dvec &in,int cyc,bool symmetric,dvec &out) {
+    int k;
+    double *const z=mg.z,*const b=mg.b;
+    for(k=0;k<mg.mn;k++) {b[k]=in[k];z[k]=0;}
+    mg.v_cycle(cyc,cyc,2,symmetric);
+    const dvec ref(z,z+mg.mn);
+
+    // Start from random values, which should have no effect
+    dvec c(in);
+    for(k=0;k<mg.mn;k++) {out[k]=rnd();z[k]=5;b[k]=7;}
+    mg.precondition(&c[0],&out[0],cyc,cyc,2,symmetric);
+    check("precondition",diff(out,&ref[0]),p,-1);
+    bool same=mg.z==z&&mg.b==b&&q.z==z&&(mg.ml_total==0||mg.mg[0]->y==z)&&c==in;
+    for(k=0;k<mg.mn;k++) if(z[k]!=5||b[k]!=7) same=false;
+    check("precondition, restoring the pointers",same?0:1,p,-1);
+
+    // Convert from a different data type, which copies the values
+    std::vector<long double> cl(in.begin(),in.end()),ol(mg.mn);
+    mg.precondition(&cl[0],&ol[0],cyc,cyc,2,symmetric);
+    const dvec o2(ol.begin(),ol.end());
+    check("precondition, with conversion",diff(o2,&ref[0]),p,-1);
+    check("precondition, with conversion, restoring the pointer",q.z==z?0:1,p,-1);
+}
+
+/** Tests using a V-cycle as a preconditioner, for a problem class and for copies of its
+ * matrix in double and single precision. */
+template<class P>
+void test_copies(int m,int n,bool x_prd,bool y_prd,char gs_mode) {
+    typedef tgmg_copy<P,double,double> copy_double;
+    typedef tgmg_copy<P,float,double> copy_float;
+    P p(m,n,x_prd,y_prd,gs_mode);
+    copy_double pd(p);
+    copy_float pf(p);
+    tgmg<P,double,double> mg(p,p.b,p.z);
+    tgmg<copy_double> mgd(pd,pd.b,pd.z);
+    tgmg<copy_float> mgf(pf,pf.b,pf.z);
+    mg.verbose=mgd.verbose=mgf.verbose=0;
+    set_threads(mg,mg.nthr_max);
+    set_threads(mgd,mgd.nthr_max);
+    set_threads(mgf,mgf.nthr_max);
+    mg.calculate_rat();
+    mgd.calculate_rat();
+    mgf.calculate_rat();
+    dvec in(p.mn),u(p.mn),v(p.mn),w(p.mn);
+    for(int cyc=1;cyc<=2;cyc++) for(int sym=0;sym<2;sym++) {
+        for(int k=0;k<p.mn;k++) in[k]=rnd();
+        test_precondition(mg,p,p,in,cyc,sym==1,u);
+        test_precondition(mgd,pd,p,in,cyc,sym==1,v);
+        test_precondition(mgf,pf,p,in,cyc,sym==1,w);
+        check("copy of the matrix",diff(u,&v[0]),p,-1);
+
+        // The difference due to single precision should be small, but not zero
+        const double e=diff(u,&w[0]);
+        check("copy of the matrix in single precision",e<1e-5&&e>0?0:1,p,-1);
+    }
+}
+
 /** Tests all of the types of problem class. */
 void test_problem(int m,int n,bool x_prd,bool y_prd,char gs_mode) {
     test_class<full_prob>(m,n,x_prd,y_prd,gs_mode);
     test_class<nine_prob>(m,n,x_prd,y_prd,gs_mode);
     test_class<five_prob>(m,n,x_prd,y_prd,gs_mode);
     test_class<matrix_prob>(m,n,x_prd,y_prd,gs_mode);
+
+    // This does not depend on the details of the problem class, so use each one in
+    // turn
+    switch((m+n)%4) {
+        case 0: test_copies<full_prob>(m,n,x_prd,y_prd,gs_mode);break;
+        case 1: test_copies<nine_prob>(m,n,x_prd,y_prd,gs_mode);break;
+        case 2: test_copies<five_prob>(m,n,x_prd,y_prd,gs_mode);break;
+        case 3: test_copies<matrix_prob>(m,n,x_prd,y_prd,gs_mode);
+    }
 }
 
 /** Tests that the base classes choose the accuracy threshold correctly. It should

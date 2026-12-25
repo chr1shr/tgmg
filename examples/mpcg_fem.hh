@@ -42,8 +42,16 @@ class mpcg_fem : public conj_grad {
             mg.output_z("z.0",ax,dx,ay,dy);
         }
     private:
+        /** The problem class, which is used to multiply by the matrix in double
+         * precision. */
         vpoiss_fem pf;
-        tgmg<vpoiss_fem,double,double> mg;
+        /** A single-precision copy of the matrix, which makes the V-cycles faster. This
+         * does not reduce the accuracy, since they are only used as a
+         * preconditioner. */
+        typedef tgmg_copy<vpoiss_fem,float,double> pre_matrix;
+        pre_matrix pm;
+        /** The multigrid solver for the preconditioner. */
+        tgmg<pre_matrix> mg;
 };
 
 #endif

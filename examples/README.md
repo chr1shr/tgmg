@@ -155,7 +155,10 @@ or simulating porous media flow with varying permeability [4].
 If the coefficient c in the previous example has large variations in size over
 the domain, then V-cycles become inefficient. The program
 [**mpcg_test**](mpcg_test.cc) uses TGMG as a component in the multigrid
-preconditioned conjugate gradient algorithm [5], which gives better convergence.
+preconditioned conjugate gradient algorithm [5], which gives better convergence. The
+V-cycles use a [single-precision copy of the
+matrix](../README.md#using-a-v-cycle-as-a-preconditioner), which makes them faster
+without affecting the accuracy of the solution.
 
 ## Symmetry of the V-cycle
 To use a V-cycle as a preconditioner for the conjugate gradient method, it must

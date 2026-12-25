@@ -9,13 +9,9 @@
 mpcg_fem::mpcg_fem(int m_,int n_,bool x_prd_,bool y_prd_,double ax_,double dx_,double ay_,double dy_) :
     conj_grad(m_*n_), m(m_), n(n_), mn(m_*n_), x_prd(x_prd_), y_prd(y_prd_),
     ax(ax_), ay(ay_), dx(dx_), dy(dy_), pf(m_,n_,x_prd_,y_prd_,false,dx,dy),
-    mg(pf,NULL,NULL) {
+    pm(pf), mg(pm,pm.b,pm.z) {
     pf.set_pre_block(0,m,0,30,1);
-    pf.z=mg.z=mg.mg[0]->y=new double[mn];
-    pf.b=mg.b=new double[mn];
     mg.setup();
-    delete [] pf.z;
-    delete [] pf.b;
 }
 
 void mpcg_fem::mul_A(double *in,double *out) {
@@ -41,9 +37,15 @@ void mpcg_fem::add_gaussian_source_term(double gx,double gy,double r,double amp)
     }
 }
 
+/** Applies the preconditioner, which is a symmetric V-cycle that starts from zero.
+ * \param[in] in a pointer to the source data.
+ * \param[in] out a pointer to the solution. */
 void mpcg_fem::M_inv(double *in,double *out) {
-    for(int k=0;k<mn;k++) out[k]=0;
-    pf.z=mg.z=mg.mg[0]->y=out;
-    pf.b=mg.b=in;
-    mg.v_cycle(1,1,10,true);
+    mg.precondition(in,out);
 }
+
+// Explicit instantiation
+#include "tgmg.cc"
+template class tgmg<tgmg_copy<vpoiss_fem,float,double> >;
+template class tgmg_base<tgmg_copy<vpoiss_fem,float,double>,double,float>;
+template class tgmg_base<tgmg_level<double,float>,double,float>;

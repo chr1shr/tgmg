@@ -29,27 +29,46 @@ inline float float_output(const vec &v) {return sqrt(mod_sq(v));}
 
 /** \brief A two by two matrix, which contains the terms that connect the unknowns at
  * one grid point to those at another. The entries are a and b on the first row, and c
- * and d on the second row. */
-struct mat {
-    double a,b,c,d;
-    mat() {}
-    mat(double e) : a(e), b(0), c(0), d(e) {}
-    mat(double a_,double b_,double c_,double d_) : a(a_), b(b_), c(c_), d(d_) {}
-    inline mat& operator+=(const mat &p) {a+=p.a;b+=p.b;c+=p.c;d+=p.d;return *this;}
+ * and d on the second row.
+ * \tparam T the data type of the entries. */
+template<class T>
+struct mat_type {
+    T a,b,c,d;
+    mat_type() {}
+    mat_type(double e) : a(e), b(0), c(0), d(e) {}
+    mat_type(double a_,double b_,double c_,double d_) : a(a_), b(b_), c(c_), d(d_) {}
+    /** Converts from a matrix with a different precision. */
+    template<class U>
+    explicit mat_type(const mat_type<U> &p) : a(p.a), b(p.b), c(p.c), d(p.d) {}
+    inline mat_type& operator+=(const mat_type &p) {
+        a+=p.a;b+=p.b;c+=p.c;d+=p.d;
+        return *this;
+    }
 };
 
-inline mat operator+(const mat &p,const mat &q) {
-    return mat(p.a+q.a,p.b+q.b,p.c+q.c,p.d+q.d);
+// The usual matrix type, and a single-precision version that can be used to make
+// V-cycles faster
+typedef mat_type<double> mat;
+typedef mat_type<float> matf;
+
+template<class T>
+inline mat_type<T> operator+(const mat_type<T> &p,const mat_type<T> &q) {
+    return mat_type<T>(p.a+q.a,p.b+q.b,p.c+q.c,p.d+q.d);
 }
-inline mat operator*(double e,const mat &p) {return mat(e*p.a,e*p.b,e*p.c,e*p.d);}
-inline vec operator*(const mat &p,const vec &v) {
+template<class T>
+inline mat_type<T> operator*(double e,const mat_type<T> &p) {
+    return mat_type<T>(e*p.a,e*p.b,e*p.c,e*p.d);
+}
+template<class T>
+inline vec operator*(const mat_type<T> &p,const vec &v) {
     return vec(p.a*v.x+p.b*v.y,p.c*v.x+p.d*v.y);
 }
 
 /** Returns a number multiplied by the inverse of a matrix. */
-inline mat operator/(double e,const mat &p) {
-    const double f=e/(p.a*p.d-p.b*p.c);
-    return mat(f*p.d,-f*p.b,-f*p.c,f*p.a);
+template<class T>
+inline mat_type<T> operator/(double e,const mat_type<T> &p) {
+    const double f=e/(double(p.a)*p.d-double(p.b)*p.c);
+    return mat_type<T>(f*p.d,-f*p.b,-f*p.c,f*p.a);
 }
 
 // Descriptions of how to access the components of the data types. These are only needed
@@ -61,10 +80,10 @@ template<> struct tgmg_lapack_type<vec> {
     static inline double get(const vec &v,int i,int j) {return i==0?v.x:v.y;}
     static inline void set(vec &v,int i,double e) {(i==0?v.x:v.y)=e;}
 };
-template<> struct tgmg_lapack_type<mat> {
-    typedef double scalar;
+template<class T> struct tgmg_lapack_type<mat_type<T> > {
+    typedef T scalar;
     static const int size=2;
-    static inline double get(const mat &p,int i,int j) {
+    static inline T get(const mat_type<T> &p,int i,int j) {
         return i==0?(j==0?p.a:p.b):(j==0?p.c:p.d);
     }
 };

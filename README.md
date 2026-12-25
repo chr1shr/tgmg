@@ -215,7 +215,9 @@ between half as long and about the same time.
 ### Writing a complete problem class
 A problem class does not have to use a base class. It must then contain the
 members **m**, **n**, **x_prd**, **y_prd**, **gs_mode**, and **acc**, plus the
-nine functions for the matrix entries. It must also contain two further functions:
+nine functions for the matrix entries. To [use it as a
+preconditioner](#using-a-v-cycle-as-a-preconditioner), it must also contain the pointer
+**z** to the solution that is used by **mul_a**. It must also contain two further functions:
 
 - **inv_cc(i,ij,v)** returns the division of the value v by the diagonal entry
   of the linear system at grid point (i,j). It must match **a_cc**, since the
@@ -298,8 +300,52 @@ difference on small grids.
 This is not the same as storing the original matrix in single precision, such as
 with **tgmg_matrix&lt;double,float&gt;**. That changes the linear system that is
 being solved, and the effect of the rounding becomes larger as the grid is refined.
-It should only be done if the V-cycle is used as a preconditioner, and the matrix
-multiplication in the iterative method uses double precision.
+It should only be done if the V-cycle is used as a preconditioner, as described in
+the next section.
+
+### Using a V-cycle as a preconditioner
+If V-cycles converge slowly for a problem, then it is often better to use a single
+V-cycle as the preconditioner in an iterative method, such as the conjugate gradient
+method. After calling **setup()**, this is done with
+```C++
+    mg.precondition(in,out);
+```
+where **in** and **out** are arrays containing the source term and the approximate
+solution. The V-cycle starts from zero, and it is symmetric by default, as required for
+the conjugate gradient method. The rest of the iterative method can use the **mul_a**
+and **a_cc** functions in the problem class to multiply by the matrix. The
+**precondition** function changes the pointer **z** in the problem class while it is
+running, and then restores it.
+
+The preconditioner does not have to be exact, and so it can use a single-precision
+copy of the matrix without affecting the accuracy of the solution. This is done with
+the **tgmg_copy** class. For example, if **poisson** is the original problem class,
+then use
+```C++
+    poisson p(m,n);
+    tgmg_copy<poisson,float> pc(p);
+    tgmg<tgmg_copy<poisson,float> > mg(pc,pc.b,pc.z);
+    mg.setup();
+    mg.precondition(in,out);
+```
+The iterative method should still use **p** to multiply by the matrix in double
+precision. The copy is updated each time that **setup()** is called. If the original
+problem class does not use one of the base classes, then add the data type for the
+source and solution as a third argument, *e.g.* **tgmg_copy&lt;poisson,float,double&gt;**.
+For a custom matrix type, use a single-precision version of it that can be constructed
+from the original, such as the **matf** type in [**vec_mat.hh**](examples/vec_mat.hh).
+This is not available for **std::complex**, since C++ does not define the product of
+single- and double-precision complex numbers.
+
+This is worthwhile if the matrix entries are stored in memory, or are expensive to
+compute. It did not change the number of iterations in the problems that were tested. For
+a **tgmg_matrix** with nine entries per row on a 2049 &times; 2049 grid, the V-cycles were
+about 1.4 times as fast as when using it directly, and with two by two blocks they were
+about 1.7 times as fast. There is less benefit on small grids. For the simple entries in
+the **poisson_fd** class there was little difference in speed, and so it is better to
+use the original problem class, which needs less memory. The program
+[**mpcg_test**](examples/README.md#preconditioned-conjugate-gradient-method) is an
+example.
 
 ## Grid sizes and threads
 TGMG creates a hierarchy of coarser grids. Each one is made from the previous one

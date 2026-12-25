@@ -304,12 +304,13 @@ class tgmg_matrix : public tgmg_nine_point<tgmg_matrix<V,M>,V,M> {
             for(int j=0;j<mn;j+=m) for(int ij=j;ij<j+m;ij++) sp(ij)[9]=1./sp(ij)[4];
             this->choose_accuracy(*this,nthr);
         }
+    protected:
+        /** Returns a pointer to the matrix entries for a grid point. */
+        inline M* sp(int ij) {return s+10*static_cast<size_t>(ij);}
     private:
         /** The matrix entries, followed by the reciprocal of the central one, for
          * each grid point. */
         M* const s;
-        /** Returns a pointer to the matrix entries for a grid point. */
-        inline M* sp(int ij) {return s+10*static_cast<size_t>(ij);}
 };
 
 // Called before the coarse matrices are calculated. If the problem class is
@@ -320,5 +321,53 @@ template<class P,class V,class M,bool diag>
 inline void tgmg_prepare(tgmg_nine_point<P,V,M,diag> *q,int nthr) {
     static_cast<P*>(q)->prepare(nthr);
 }
+
+/** \brief Problem class that stores a copy of the matrix from another problem class,
+ * usually in single precision.
+ *
+ * This is for using V-cycles as a preconditioner. The speed of a V-cycle can be
+ * limited by the time to read the matrix from memory, and so storing the entries in
+ * single precision can make it faster. The preconditioner does not have to be exact,
+ * and so if the iterative method uses the original problem class to multiply by the
+ * matrix, then the solution is still found in double precision. The copy is updated
+ * each time that the setup or calculate_rat function of the tgmg class is called.
+ * \tparam S the original problem class.
+ * \tparam M the data type to store the matrix entries in, which must have a
+ *           constructor that converts from the original type.
+ * \tparam V the data type of the source and solution. This can be omitted if the
+ *           original problem class is derived from one of the base classes. */
+template<class S,class M=float,class V=typename S::vector_type>
+class tgmg_copy : public tgmg_matrix<V,M> {
+    public:
+        using tgmg_problem<V>::m;
+        using tgmg_problem<V>::mn;
+        /** The original problem class. */
+        S &orig;
+        tgmg_copy(S &orig_) : tgmg_matrix<V,M>(orig_.m,orig_.n,orig_.x_prd,orig_.y_prd),
+            orig(orig_) {this->gs_mode=orig.gs_mode;}
+        /** Prepares the class for use, by copying the matrix entries.
+         * \param[in] nthr the number of threads to use. */
+        void prepare(int nthr) {
+            tgmg_prepare(&orig,nthr);
+#pragma omp parallel for num_threads(nthr)
+            for(int j=0;j<mn;j+=m) for(int i=0;i<m;i++) {
+                const int ij=i+j;
+                M *p=this->sp(ij);
+                *p=M(orig.a_dl(i,ij));
+                p[1]=M(orig.a_dc(i,ij));
+                p[2]=M(orig.a_dr(i,ij));
+                p[3]=M(orig.a_cl(i,ij));
+                p[4]=M(orig.a_cc(i,ij));
+                p[5]=M(orig.a_cr(i,ij));
+                p[6]=M(orig.a_ul(i,ij));
+                p[7]=M(orig.a_uc(i,ij));
+                p[8]=M(orig.a_ur(i,ij));
+            }
+            tgmg_matrix<V,M>::prepare(nthr);
+        }
+};
+
+template<class S,class M,class V>
+inline void tgmg_prepare(tgmg_copy<S,M,V> *q,int nthr) {q->prepare(nthr);}
 
 #endif

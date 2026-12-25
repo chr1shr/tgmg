@@ -622,6 +622,44 @@ class tgmg_direct {
         void project(const F *x,int p,F *y);
 };
 
+/** \brief The steps for applying a V-cycle to arrays that have a different data type
+ * from the one that the V-cycle uses. The values are converted. */
+template<class W,class V>
+struct tgmg_redirect {
+    template<class T,class S>
+    static void apply(T &mg,S &q,const W *in,W *out,int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric) {
+        const int m=mg.m,mn=mg.mn;
+        V *const qz=q.z;
+        q.z=mg.z;
+#pragma omp parallel for num_threads(mg.nthr_smooth)
+        for(int j=0;j<mn;j+=m) for(int ij=j;ij<j+m;ij++) mg.b[ij]=V(in[ij]);
+        mg.v_cycle_from_zero(cyc_down,cyc_up,hcyc_bottom,symmetric);
+#pragma omp parallel for num_threads(mg.nthr_smooth)
+        for(int j=0;j<mn;j+=m) for(int ij=j;ij<j+m;ij++) out[ij]=W(mg.z[ij]);
+        q.z=qz;
+    }
+};
+
+/** \brief The steps for applying a V-cycle to arrays of the same data type. The
+ * pointers to the source and solution are changed, so that nothing is copied. */
+template<class V>
+struct tgmg_redirect<V,V> {
+    template<class T,class S>
+    static void apply(T &mg,S &q,const V *in,V *out,int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric) {
+        V *const b=mg.b,*const z=mg.z,*const qz=q.z;
+
+        // The V-cycle does not change the source term on the top level
+        mg.b=const_cast<V*>(in);
+        mg.z=q.z=out;
+        if(mg.ml_total>0) mg.mg[0]->y=out;
+        mg.v_cycle_from_zero(cyc_down,cyc_up,hcyc_bottom,symmetric);
+        mg.b=b;
+        mg.z=z;
+        q.z=qz;
+        if(mg.ml_total>0) mg.mg[0]->y=z;
+    }
+};
+
 /** \brief Template representing the top level of a multigrid hierarchy.
  * \tparam S the problem class.
  * \tparam V the data type of the source and solution.
@@ -803,6 +841,28 @@ class tgmg : public tgmg_base<S,V,M> {
         }
 
         void v_cycle(int cyc_down=1,int cyc_up=1,int hcyc_bottom=10,bool symmetric=false);
+        void v_cycle_from_zero(int cyc_down=1,int cyc_up=1,int hcyc_bottom=10,bool symmetric=false);
+        /** Applies one V-cycle as a preconditioner, which gives an approximate
+         * solution to the linear system for a source term. The V-cycle always
+         * starts from zero, so that this is a linear operation. The problem class
+         * must have a pointer called z that its mul_a function uses. This is
+         * changed during the V-cycle, but it is restored afterward, along with the
+         * pointers in this class.
+         *
+         * If the arrays have a different data type from the one that is used by the
+         * V-cycle, then the values are converted, using the arrays that this class
+         * was created with.
+         * \param[in] in the source term.
+         * \param[out] out the approximate solution. The values that it contains
+         *                 initially are ignored. It must not overlap the source
+         *                 term.
+         * \param[in] (cyc_down,cyc_up,hcyc_bottom,symmetric)
+         *            configuration parameters for the V-cycle. By default it is
+         *            symmetric, as required for the conjugate gradient method. */
+        template<class W>
+        inline void precondition(const W *in,W *out,int cyc_down=1,int cyc_up=1,int hcyc_bottom=10,bool symmetric=true) {
+            tgmg_redirect<W,V>::apply(*this,q,in,out,cyc_down,cyc_up,hcyc_bottom,symmetric);
+        }
         void fmg_pre(int cyc_down=1,int cyc_up=1,int hcyc_bottom=10,bool symmetric=false);
         bool check_symmetric();
         bool check_consistent();
@@ -812,6 +872,7 @@ class tgmg : public tgmg_base<S,V,M> {
         void bottom_solve(int hcyc_bottom,bool symmetric);
         void direct_factor();
         void direct_solve();
+        template<bool zero> void v_cycle_top(int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric);
         void v_cycle_internal(int level,bool zero,int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric);
         void set_threads(int l,int type,int nthr);
         void do_thread_trial(int l,int type);

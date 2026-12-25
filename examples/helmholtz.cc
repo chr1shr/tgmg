@@ -110,10 +110,7 @@ cpx helmholtz::iprod(cpx *u,cpx *v) {
  * \param[in] u a pointer to the source data.
  * \param[in] v a pointer to the solution. */
 void helmholtz::pc_solve(cpx *u,cpx *v) {
-#pragma omp parallel for
-    for(int ij=0;ij<mn;ij++) v[ij]=0.;
-    set_pointers(u,v);
-    mg.v_cycle();
+    mg.precondition(u,v,1,1,10,false);
 }
 
 /** Multiplies an input field by the matrix for the Helmholtz equation.

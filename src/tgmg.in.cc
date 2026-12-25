@@ -585,6 +585,26 @@ bool tgmg<S,V,M>::solve(int type,tgmg_predict &tp,double omega,int cyc_down,int 
  *                      the Gauss--Seidel sweeps in reverse order. */
 template<class S,class V,class M>
 void tgmg<S,V,M>::v_cycle(int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric) {
+    v_cycle_top<false>(cyc_down,cyc_up,hcyc_bottom,symmetric);
+}
+
+/** Carries out a V-cycle that starts from zero, ignoring the values that are in the
+ * solution array. This is faster than clearing the array and then using the v_cycle
+ * function, since the first Gauss--Seidel sweep omits the terms that are zero.
+ * \param[in] (cyc_down,cyc_up,hcyc_bottom,symmetric)
+ *            the parameters, which are the same as for v_cycle. */
+template<class S,class V,class M>
+void tgmg<S,V,M>::v_cycle_from_zero(int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric) {
+    v_cycle_top<true>(cyc_down,cyc_up,hcyc_bottom,symmetric);
+}
+
+/** Carries out a V-cycle.
+ * \tparam zero whether to start from zero.
+ * \param[in] (cyc_down,cyc_up,hcyc_bottom,symmetric)
+ *            the parameters, which are the same as for v_cycle. */
+template<class S,class V,class M>
+template<bool zero>
+void tgmg<S,V,M>::v_cycle_top(int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric) {
 
     // If the top level is small enough to solve exactly, then nothing else is
     // needed
@@ -595,10 +615,11 @@ void tgmg<S,V,M>::v_cycle(int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric
 
     // Only do the bulk of the V-cycle if levels are actually defined
     if(ml>0) {
-        this->template down_pass<false>(cyc_down);
+        this->template down_pass<zero>(cyc_down);
         v_cycle_internal(0,true,cyc_down,cyc_up,hcyc_bottom,symmetric);
         up_pass(mg[0],cyc_up,symmetric);
     } else {
+        if(zero) clear_z();
         for(int j=0;j<cyc_down;j++) gauss_seidel();
         up_gs_iterations(cyc_up,symmetric);
     }
