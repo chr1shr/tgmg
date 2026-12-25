@@ -668,7 +668,9 @@ class tgmg : public tgmg_base<S,V,M> {
         tgmg_direct<V,M> *direct;
         /** The verbosity level for status messages. */
         int verbose;
-        /** The convergence rate (in digits per iteration) of the previous solve. */
+        /** The convergence rate of the previous solve, measured as the number of
+         * decimal digits by which the root mean square residual was reduced in each
+         * iteration. */
         double conv_rate;
         /** The time for the next thread tuning. */
         double next_tune_time;
@@ -833,16 +835,26 @@ class tgmg : public tgmg_base<S,V,M> {
                 case 5: v_cycle(cyc_down,cyc_up,hcyc_bottom,true);
             }
         }
+        /** Calculates the convergence rate. The library uses the mean square
+         * residual, and so the factor of a half gives the digits for its square
+         * root, which is proportional to the size of the error.
+         * \param[in] i the number of iterations.
+         * \param[in] iacc the initial mean square residual.
+         * \param[in] acc the final mean square residual.
+         * \return The rate in digits per iteration. */
+        inline double digits_per_iter(int i,double iacc,double acc) {
+            return 0.5*(log10(iacc)-log10(acc))/i;
+        }
         inline void iter_message(int i,double acc) {
             printf("Iteration %d, residual %g\n",i,acc);
         }
         inline void bail_message(int i,double iacc,double acc) {
-            conv_rate=(log10(iacc)-log10(acc))/i;
+            conv_rate=digits_per_iter(i,iacc,acc);
             if(verbose==1) printf("Residual=%g not reached %g threshold after %d iterations\n",acc,q.acc,i);
             else if(verbose>=2) printf("%d iters, res %g->%g, %g digits per iter (bailed)\n",i,iacc,acc,conv_rate);
         }
         inline void status_message(int i,double iacc,double acc) {
-            conv_rate=(log10(iacc)-log10(acc))/i;
+            conv_rate=digits_per_iter(i,iacc,acc);
             if(verbose>=2) printf("%d iters, res %g->%g, %g digits per iter\n",i,iacc,acc,conv_rate);
         }
 };

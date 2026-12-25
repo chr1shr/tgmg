@@ -99,7 +99,7 @@ When the program is run using eight threads it produces the following output:
 # Grid level  7 : (5,5) [odd,odd] {1,-,1,1}
 Iteration 4, residual 5.18612e-10
 Iteration 8, residual 1.95001e-18
-8 iters, res 0.0468185->1.95001e-18, 2.04755 digits per iter
+8 iters, res 0.0468185->1.95001e-18, 1.02377 digits per iter
 ```
 The first few lines describe the hierarchy of [coarser
 grids](../README.md#grid-sizes-and-threads) that TGMG has created. The numbers in
@@ -114,8 +114,9 @@ The library then prints out the square residual per grid point as the
 iterations progress. After eight iterations the error threshold has been
 reached, and the library prints a message about the overall reduction in
 the residual. The code estimates the number of digits of accuracy gained per
-iteration, but this is only approximate since once the algorithm converges, the
-residual may be dominated by rounding error.
+iteration, using the square root of the square residual, since this is proportional
+to the size of the error. This is only approximate since once the algorithm
+converges, the residual may be dominated by rounding error.
 
 The images below show the source term (left) and the solution (right).
 
