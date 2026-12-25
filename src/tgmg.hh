@@ -523,10 +523,11 @@ class tgmg_level : public tgmg_base<tgmg_level<V,M>,V,M> {
 };
 
 /** \brief Describes how a data type is represented by the scalar types that are
- * used by LAPACK, for use in the direct solver.
+ * used by LAPACK, for use in the direct solver, and in the routines that check a
+ * problem class.
  *
- * The standard types are supported already. To use the direct solver with a
- * custom type, define a specialization of this template that contains
+ * The standard types are supported already. To use these features with a custom
+ * type, define a specialization of this template that contains
  *
  * - scalar, one of float, double, std::complex<float>, std::complex<double>,
  * - size, the number of rows for a matrix type, or the number of components for
@@ -803,8 +804,8 @@ class tgmg : public tgmg_base<S,V,M> {
 
         void v_cycle(int cyc_down=1,int cyc_up=1,int hcyc_bottom=10,bool symmetric=false);
         void fmg_pre(int cyc_down=1,int cyc_up=1,int hcyc_bottom=10,bool symmetric=false);
-        void check_symmetric();
-        void check_consistent();
+        bool check_symmetric();
+        bool check_consistent();
     private:
         bool sym_check(int ij,int ij2,M a,M a2,const char* p,const char* p2);
         bool cons_check(int i,int ij,int ij2,M a,const char* p);

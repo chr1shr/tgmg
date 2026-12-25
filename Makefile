@@ -7,7 +7,7 @@ lib=src/tgmg.cc
 iflags=-Isrc
 examples=$(addprefix bin/,pfd_test pfd_time pfem_test pfem_sym vpfem_test \
 	 mat_test mpcg_test helm_test multi_test elas_test)
-tests=bin/op_test
+tests=bin/op_test bin/debug_test
 
 # The direct solver needs LAPACK. If the linking flags for LAPACK are blank, then
 # everything is built without it.

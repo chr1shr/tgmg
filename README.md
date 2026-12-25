@@ -248,7 +248,11 @@ replace the one that is provided. The **mul_a** function in the base classes cal
 
 To test that all of these functions match the matrix entries, include
 **tgmg_debug.cc** after **tgmg.cc**, and call the **check_consistent()** function
-of the **tgmg** class. This clears the solution.
+of the **tgmg** class. This clears the solution. The **check_symmetric()** function
+tests whether the matrix is symmetric. Both print a message for each error, and
+return whether the test passed. For custom data types with several components, define
+**tgmg_lapack_type** as described [below](#custom-data-types), so that these functions
+can test each component. The test for symmetry requires this.
 
 ### Data types
 The base classes and **tgmg_matrix** use **double** by default. Other data types
