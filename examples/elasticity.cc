@@ -121,4 +121,5 @@ void elasticity::output(const char *filename,int mode) {
 // Explicit instantiation
 #include "tgmg.cc"
 template class tgmg<elasticity,vec,mat>;
+template class tgmg_base<elasticity,vec,mat>;
 template class tgmg_base<tgmg_level<vec,mat>,vec,mat>;

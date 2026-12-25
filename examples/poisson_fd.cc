@@ -33,8 +33,7 @@ void poisson_fd::gaussian_source_term(double gx,double gy,double r,double amp) {
 #include "tgmg.cc"
 template class tgmg<poisson_fd,double,double>;
 template class tgmg<poisson_fd,double,float>;
+template class tgmg_base<poisson_fd,double,double>;
+template class tgmg_base<poisson_fd,double,float>;
 template class tgmg_base<tgmg_level<double,double>,double,double>;
 template class tgmg_base<tgmg_level<double,float>,double,float>;
-template void tgmg_base<poisson_fd,double,double>::rat();
-template void tgmg_base<poisson_fd,double,double>::clear_z();
-template void tgmg_base<poisson_fd,double,double>::output(char const*,double*,double,double,double,double);

@@ -17,9 +17,5 @@ poisson_fem::poisson_fem(int m_,int n_,bool x_prd_,bool y_prd_,bool alloc_,doubl
 #include "tgmg.cc"
 #include "tgmg_debug.cc"
 template class tgmg<poisson_fem,double,double>;
+template class tgmg_base<poisson_fem,double,double>;
 template class tgmg_base<tgmg_level<double,double>,double,double>;
-template void tgmg_base<poisson_fem,double,double>::rat();
-template void tgmg_base<poisson_fem,double,double>::jacobi();
-template void tgmg_base<poisson_fem,double,double>::gauss_seidel();
-template void tgmg_base<poisson_fem,double,double>::gauss_seidel_reverse();
-template void tgmg_base<poisson_fem,double,double>::output(char const*,double*,double,double,double,double);

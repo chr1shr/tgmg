@@ -95,8 +95,5 @@ double vpoiss_fem::mul_a(int i,int ij) {
 #include "tgmg.cc"
 #include "tgmg_debug.cc"
 template class tgmg<vpoiss_fem,double,double>;
+template class tgmg_base<vpoiss_fem,double,double>;
 template class tgmg_base<tgmg_level<double,double>,double,double>;
-template void tgmg_base<vpoiss_fem,double,double>::jacobi();
-template void tgmg_base<vpoiss_fem,double,double>::gauss_seidel();
-template void tgmg_base<vpoiss_fem,double,double>::gauss_seidel_reverse();
-template void tgmg_base<vpoiss_fem,double,double>::output(char const*,double*,double,double,double,double);
