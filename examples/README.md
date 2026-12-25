@@ -121,8 +121,8 @@ converges, the residual may be dominated by rounding error.
 The images below show the source term (left) and the solution (right).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://people.math.wisc.edu/~chr/tgmg/img/pfdt_dark.png">
-  <img alt="Plots of a Gaussian source term (left) and the solution to the Poisson equation (right)" src="https://people.math.wisc.edu/~chr/tgmg/img/pfdt.png">
+  <source media="(prefers-color-scheme: dark)" srcset="https://people.math.wisc.edu/~chr/tgmg/dark/pfdt.png">
+  <img alt="Plots of a Gaussian source term (left) and the solution to the Poisson equation (right)" src="https://people.math.wisc.edu/~chr/tgmg/light/pfdt.png">
 </picture>
 
 ## Timing test
