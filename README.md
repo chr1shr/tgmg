@@ -26,6 +26,15 @@ documentation assumes that the reader is familiar with the principles behind
 multigrid methods; for an introduction, see the textbooks by Briggs *et al.* [1]
 and Demmel [2].
 
+AI agents such as Claude and ChatGPT should start with [**AGENTS.md**](AGENTS.md), which
+is a short guide to the main points and common mistakes. Agents only read this file
+automatically when they are working in this repository. If you use the library in
+another project, then add this line to the **AGENTS.md** or **CLAUDE.md** file there,
+with the correct path:
+```
+Before writing or changing any code that uses TGMG, read ../tgmg/AGENTS.md.
+```
+
 ## Quick start
 This complete program solves the Poisson equation -&nabla;&sup2;u=1 on the unit
 square, with u=0 on the boundary:
@@ -185,14 +194,15 @@ by the periodicity in the x and y directions. It provides these class members:
 - **acc**, the threshold on the mean square residual at which to stop. If this is
   not set, then it is chosen when **setup()** is called, based on the size of the
   diagonal matrix entries. This assumes that the solution has a typical size of
-  about one. If the solution is much smaller, then set a smaller value.
+  about one. See [below](#when-to-stop) for how to choose a different value.
 - **gs_mode**, the type of Gauss–Seidel sweep to use.
 - **edge(i,ij)**, which returns whether a grid point is on the edge of the grid.
 
 In a periodic direction, the neighbors wrap around to the other side of the grid.
 In a non-periodic direction, any matrix entry that refers to a point outside the
 grid is ignored, and there is no need to set it to zero. This is the same as
-setting the solution to be zero there.
+setting the solution to be zero there. Other [boundary
+conditions](#boundary-conditions) are described below.
 
 If any of the matrix entries change, then call **setup()** again before solving.
 
@@ -256,6 +266,51 @@ return whether the test passed. For custom data types with several components, d
 **tgmg_lapack_type** as described [below](#custom-data-types), so that these functions
 can test each component. The test for symmetry requires this.
 
+### Boundary conditions
+In a non-periodic direction, boundary conditions are included by changing the matrix
+entries and the source term for the grid points at the edge. As an example, consider
+-&nabla;&sup2;u=f with grid spacing h, where the diagonal entries are 4/h&sup2; and the
+others are -1/h&sup2;.
+
+- **Known values on the boundary, which is not part of the grid.** If the values are zero
+  then nothing needs to be done. Otherwise, move the known terms to the source term. If the
+  value just outside the grid is g, then add g/h&sup2; to **b** at the neighboring grid point.
+- **Known values on the boundary, which is part of the grid.** Set all of the entries for
+  these grid points to zero apart from **a_cc**, and set **b** to **a_cc** multiplied by the
+  known value. Choose **a_cc** to be similar to the diagonal entries of the other grid
+  points, which is 4/h&sup2; here.
+- **Known normal derivative on the boundary, which is part of the grid.** The condition
+  &part;u/&part;n=g, where n points out of the grid, is used to remove the point outside the
+  grid. This doubles the entry for the opposite neighbor to -2/h&sup2;, and adds 2g/h to
+  **b**. Then multiply all of the entries for this grid point, and **b**, by 1/2. At a corner
+  between two edges of this type, do this for both, so that the total factor is 1/4.
+
+The scaling of the entries does not change the solution, but it affects the V-cycles,
+since the equations on the coarse grids are combinations of those on the fine grid. In
+a test with a coefficient that varies in space, using these scalings gave 1.03 digits
+of convergence per V-cycle. This fell to 0.80 without the factor of 1/2, and to 0.54 when
+**a_cc** was 1/h&sup2; for the points where the values are known. The factor of 1/2 is the
+size of the grid cell at the edge relative to the others. It also makes the matrix
+symmetric, apart from the terms for any known values. Finite-element methods include it
+automatically.
+
+### When to stop
+The **solve_v_cycle()** function applies V-cycles until the mean square residual is less
+than **acc**, and returns whether this was achieved. It gives up after 4,000 V-cycles. For
+example, to make the root mean square residual 10<sup>8</sup> times smaller than that of the
+source term, set **acc** to 10<sup>-16</sup> times the mean of b&sup2;.
+
+There is a limit to how small the residual can be, because of rounding error. In double
+precision, the root mean square residual cannot be much less than about 10<sup>-16</sup>
+times the typical size of the terms in Az, such as **a_cc** multiplied by the solution. On
+fine grids, or if the coefficients are large, this can be much larger than
+10<sup>-16</sup> times the source term. Therefore **acc** should not be less than the
+square of this value. The error in the solution can still be small when this limit is
+reached.
+
+To have more control, call **v_cycle()** to apply a single V-cycle, and **l2_error()** to
+calculate the mean square residual.
+
 ### Data types
 The base classes and **tgmg_matrix** use **double** by default. Other data types
 are given as extra template arguments. The first is for the source and solution, and
@@ -313,9 +368,14 @@ method. After calling **setup()**, this is done with
 where **in** and **out** are arrays containing the source term and the approximate
 solution. The V-cycle starts from zero, and it is symmetric by default, as required for
 the conjugate gradient method. The rest of the iterative method can use the **mul_a**
-and **a_cc** functions in the problem class to multiply by the matrix. The
-**precondition** function changes the pointer **z** in the problem class while it is
-running, and then restores it.
+and **a_cc** functions in the problem class to multiply by the matrix. Since **mul_a** uses
+the array that **z** points to, set this pointer to the array to be multiplied first, as in
+[**mpcg_fem.cc**](examples/mpcg_fem.cc). The **precondition** function changes the pointer
+**z** in the problem class while it is running, and then restores it.
+
+Iterative methods often update the residual instead of calculating it from the solution.
+The updated residual can keep decreasing after the true one has reached the [limit from
+rounding error](#when-to-stop), so calculate b-Az at the end to check the accuracy.
 
 The preconditioner does not have to be exact, and so it can use a single-precision
 copy of the matrix without affecting the accuracy of the solution. This is done with
@@ -338,12 +398,13 @@ This is not available for **std::complex**, since C++ does not define the produc
 single- and double-precision complex numbers.
 
 This is worthwhile if the matrix entries are stored in memory, or are expensive to
-compute. It did not change the number of iterations in the problems that were tested. For
-a **tgmg_matrix** with nine entries per row on a 2049 &times; 2049 grid, the V-cycles were
-about 1.4 times as fast as when using it directly, and with two by two blocks they were
-about 1.7 times as fast. There is less benefit on small grids. For the simple entries in
-the **poisson_fd** class there was little difference in speed, and so it is better to
-use the original problem class, which needs less memory. The program
+compute. It has little effect on the number of iterations: the largest change in the
+problems that were tested was from 175 to 186. For a **tgmg_matrix** with nine entries
+per row on a 2049 &times; 2049 grid, the V-cycles were about 1.4 times as fast as when
+using it directly, and with two by two blocks they were about 1.7 times as fast. There
+is less benefit on small grids. For the simple entries in the **poisson_fd** class there
+was little difference in speed, and so it is better to use the original problem class,
+which needs less memory. The program
 [**mpcg_test**](examples/README.md#preconditioned-conjugate-gradient-method) is an
 example.
 
@@ -405,6 +466,16 @@ avoids this problem, as shown by the program
 [**helm_test**](examples/README.md#helmholtz-equation). The factorization
 becomes expensive on large grids: doubling the number of points in each
 direction makes it take roughly ten to twenty times longer.
+
+The exact solution also helps if the matrix has coefficients that are much larger in some
+small regions, since the very coarse grids cannot represent these regions. As a test,
+a finite-element problem on a 513 &times; 513 grid was solved on the unit square, using a
+V-cycle as a [preconditioner](#using-a-v-cycle-as-a-preconditioner) for the conjugate
+gradient method. The coefficient was 10<sup>4</sup> times larger inside 30 circles with
+radius 0.045, in random positions. With the default of 5 &times; 5 points on the
+coarsest grid it took 137 iterations on average. An exact solution with 65 &times; 65
+points reduced this to 48. It only makes a large difference if the coarsest grid has
+several points across each region: there was little improvement with 17 &times; 17 points.
 
 To use this feature, compile with the **TGMG_LAPACK** macro defined, and link to
 LAPACK:
