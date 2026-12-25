@@ -18,3 +18,8 @@ png_lflags=-L/opt/local/lib -lpng
 # matio flags (installed via MacPorts)
 matio_iflags=-I/opt/local/include
 matio_lflags=-L/opt/local/lib -lmatio
+
+# QD flags for extended precision (installed via MacPorts). If this library is
+# available, then remove the comment symbols from these lines.
+#qd_iflags=-I/opt/local/include
+#qd_lflags=-L/opt/local/lib -lqd

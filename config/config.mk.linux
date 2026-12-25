@@ -18,3 +18,8 @@ png_lflags=-lpng
 # matio flags
 matio_iflags=
 matio_lflags=-lmatio
+
+# QD flags for extended precision. If this library is available, then remove the
+# comment symbols from these lines.
+#qd_iflags=
+#qd_lflags=-lqd

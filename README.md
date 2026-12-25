@@ -121,7 +121,10 @@ cp config/config.mk.win_cw ../config.mk
 ```
 The **lp_lflags** variable in this file contains the flags for linking to LAPACK.
 If LAPACK is not available, then leave this variable blank, and everything will
-be built without it.
+be built without it. One of the examples uses the [QD
+library](https://www.davidhbailey.com/dhbsoftware/) for extended precision, and is
+only built if the **qd_lflags** variable is set. The templates contain suitable values
+for this and **qd_iflags**, which are commented out by default.
 
 After this, the examples and tests can be compiled by typing
 ```Shell
@@ -134,6 +137,12 @@ small grids by typing
 make check
 ```
 This also tests the exact solver if LAPACK is available.
+
+To use the library in another project, add the **src** directory to the include path.
+Since the code is in the header files, a program must be recompiled when the library
+is updated. With GCC, the easiest way to do this is to use the **-MMD** flag, which
+makes a list of the headers that each file depends on. The
+[**Makefile**](Makefile) in this repository is an example.
 
 ## Specifying a linear system
 There are three ways to specify the linear system. The first two are the
@@ -242,15 +251,32 @@ To test that all of these functions match the matrix entries, include
 of the **tgmg** class. This clears the solution.
 
 ### Data types
-The library works with any data type that supports the basic arithmetic
-operations, and has a **mod_sq** function that returns the square of its size as
-a **double**. The base classes and **tgmg_matrix** use **double** by default,
-and the data types are given as extra template arguments. The first is for the
-source and solution, and the second is for the matrix entries, which can be
-omitted if it is the same. For example,
-**tgmg_matrix&lt;std::complex&lt;double&gt; &gt;** is for a complex linear
-system, and **tgmg_matrix&lt;vec,mat&gt;** is for a problem with several
-unknowns at each grid point, using custom vector and matrix types.
+The base classes and **tgmg_matrix** use **double** by default. Other data types
+are given as extra template arguments. The first is for the source and solution, and
+the second is for the matrix entries, which can be omitted if it is the same. Some
+uses of this are:
+
+|Use|Source and solution|Matrix entries|Example|
+|---|-------------------|--------------|-------|
+|Complex linear systems|**std::complex&lt;double&gt;**|**std::complex&lt;double&gt;**|[**helm_test**](examples/README.md#helmholtz-equation)|
+|Several unknowns at each grid point|A vector|A matrix|[**elas_test**](examples/README.md#linear-elasticity)|
+|Several source terms for the same matrix|An array of numbers|**double**|[**multi_test**](examples/README.md#several-source-terms)|
+|Extended precision|**dd_real** or **qd_real**|The same, or **double** if the entries are exact|[**qd_test**](examples/README.md#extended-precision)|
+
+A custom data type can be used if it can be constructed from a **double**, and has
+the following operations, where **V** is the type for the source and solution, **M**
+is the type for the matrix entries, and **c** is a **double**:
+
+- **V+V**, **V-V**, **V+=V**, **c\*V**, and **M\*V**,
+- **M+M**, **M+=M**, **c\*M**, and **c/M**, which is c multiplied by the inverse,
+- **mod_sq(V)**, which returns the square of the size of V as a **double**, and is
+  used to measure the residual,
+- **float_output(V)**, which returns a **float**, and is only needed for saving
+  fields to files.
+
+The file [**vec_mat.hh**](examples/vec_mat.hh) contains an example of a vector and
+matrix that can be copied and modified. It also contains the definitions of
+**tgmg_lapack_type** that are needed for the [exact solver](#custom-data-types).
 
 ### Using single precision for the coarse grids
 The matrices on the coarse grids are always stored, and on large grids the speed
@@ -382,9 +408,11 @@ program [**direct_test**](tests/direct_test.cc) contains examples of this.
 ## Examples
 The **examples** directory contains programs that solve the Poisson equation using
 finite differences and finite elements, equations with a spatially varying
-coefficient, and the Helmholtz equation. They are described in the
-[README file for the examples](examples/README.md), which starts with a detailed
-walkthrough of one of them.
+coefficient, the Helmholtz equation, and the equations of linear elasticity. There
+are also examples of solving for several source terms at once, and of using extended
+precision. They are described in the [README file for the
+examples](examples/README.md), which starts with a detailed walkthrough of one of
+them.
 
 ## Applications of the library
 This library has been developed by Chris Rycroft with feedback from the

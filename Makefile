@@ -6,7 +6,7 @@ include ../config.mk
 lib=src/tgmg.cc
 iflags=-Isrc
 examples=$(addprefix bin/,pfd_test pfd_time pfem_test pfem_sym vpfem_test \
-	 mat_test mpcg_test helm_test)
+	 mat_test mpcg_test helm_test multi_test elas_test)
 tests=bin/op_test
 
 # The direct solver needs LAPACK. If the linking flags for LAPACK are blank, then
@@ -14,6 +14,12 @@ tests=bin/op_test
 ifneq ($(strip $(lp_lflags)),)
 lp_iflags=-DTGMG_LAPACK
 tests+=bin/direct_test
+endif
+
+# The extended precision example needs the QD library, and is only built if the
+# linking flags for it are set
+ifneq ($(strip $(qd_lflags)),)
+examples+=bin/qd_test
 endif
 
 all: $(examples) $(tests)
@@ -29,10 +35,15 @@ bin/pfem_test: examples/poisson_fem.o
 bin/pfem_sym bin/vpfem_test: examples/vpoiss_fem.o
 bin/mpcg_test: examples/conj_grad.o examples/mpcg_fem.o examples/vpoiss_fem.o
 bin/helm_test: examples/helmholtz.o
+bin/elas_test: examples/elasticity.o
 
 # The files that can use LAPACK
 examples/helm_test.o examples/helmholtz.o tests/direct_test.o: iflags+=$(lp_iflags)
 bin/helm_test bin/direct_test: lflags=$(lp_lflags)
+
+# The file that uses the QD library
+examples/qd_test.o: iflags+=$(qd_iflags)
+bin/qd_test: lflags=$(qd_lflags)
 
 $(examples): bin/%: examples/%.o
 	@mkdir -p bin

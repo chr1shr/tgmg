@@ -14,6 +14,9 @@ the **bin** directory.
 |[**mpcg_test**](#preconditioned-conjugate-gradient-method)|Conjugate gradient method, using multigrid as a preconditioner|**vpoiss_fem**|
 |[**pfem_sym**](#symmetry-of-the-v-cycle)|Test that a V-cycle is a symmetric operation|**vpoiss_fem**|
 |[**helm_test**](#helmholtz-equation)|Helmholtz equation, using complex numbers|**helmholtz**|
+|[**multi_test**](#several-source-terms)|Several source terms at once, using an array for the data type|**poisson** (in the program)|
+|[**elas_test**](#linear-elasticity)|Linear elasticity, using vectors and matrices for the data types|**elasticity**|
+|[**qd_test**](#extended-precision)|Poisson equation, using more precision than **double**|**poisson** (in the program)|
 
 ## Finite-difference example
 The program [**pfd_test**](pfd_test.cc) demonstrates using the library to solve
@@ -178,6 +181,101 @@ program uses two different preconditioners:
   iterations. For larger values of k, the coarsest grid needs more points. For
   example, with k=40 on the unit square, a limit of 4,300 points works well.
 
+## Several source terms
+The program [**multi_test**](multi_test.cc) solves the Poisson equation for eight
+different source terms. Since the matrix is the same each time, all of the
+solutions can be found together. The source term and solution use the
+[**multi_vec**](multi_vec.hh) data type, which contains one number for each system,
+and the matrix entries are still of type **double**:
+```C++
+template<class V>
+struct poisson : public tgmg_five_point<poisson<V>,V,double> {
+```
+The V-cycles stop when the mean square residual, summed over all of the systems, is
+below the threshold. The program also solves the systems one at a time to compare the
+speed. Solving them together is faster because the processor can work on several
+systems with a single instruction, and the matrices on the coarse grids are only read
+from memory once. The gain depends on the computer: it was about three times as fast on
+a laptop with an Apple M1 Max chip using eight threads, and about 1.4 times as fast on a
+computer with two Intel Xeon E5-2650L v4 processors using 28 threads.
+
+## Linear elasticity
+The program [**elas_test**](elas_test.cc) solves the equations of linear elasticity
+for the displacement, using the [**elasticity**](elasticity.hh) class. There are two
+unknowns at each grid point, and so the source term and solution use a **vec** data
+type with two components, and the matrix entries use a two by two **mat** data type.
+Both are defined in [**vec_mat.hh**](vec_mat.hh). For an isotropic material with
+Lam&eacute; parameters &lambda; and &mu;, the displacement (u,v) satisfies
+
+(&lambda;+2&mu;)u<sub>xx</sub> + &mu;u<sub>yy</sub> + (&lambda;+&mu;)v<sub>xy</sub>
+= -f,<br>
+&mu;v<sub>xx</sub> + (&lambda;+2&mu;)v<sub>yy</sub> + (&lambda;+&mu;)u<sub>xy</sub>
+= -g,
+
+where (f,g) is the force per unit volume. The class uses a staggered grid, where the
+stress is held at the centers of the cells between the grid points [6]. Given an
+initial stress that is not in equilibrium, there are three steps:
+```C++
+    el.set_source();        // Set (f,g) to be the divergence of the stress
+    mg.solve_v_cycle();     // Solve for the displacement
+    el.update_stress();     // Add the stress due to the displacement
+```
+The total stress is then in equilibrium, up to the accuracy of the discretization.
+This is similar to how the projection method for an incompressible fluid finds a
+pressure that makes the velocity divergence-free, and it is the basis of a method for
+simulating elastoplastic materials [6].
+
+In the program, a small circular region tries to change its shape by a shear strain
+&epsilon;, but is held in place by the material around it. Eshelby [7] showed that
+the stress in the region is uniform if the surrounding material is infinite. For this
+case the shear stress is -&mu;&epsilon;/(2-2&nu;), where &nu; is Poisson's ratio. The
+program prints this next to the computed value, which differs by about one percent,
+mainly because the material has a finite size. The displacement and shear stress are
+saved to the files **sol.u**, **sol.v**, and **sol.sxy**, and can be plotted in
+Gnuplot with
+```
+plot [-1:1] [-1:1] 'sol.sxy' matrix binary with image
+```
+Solving for the displacement takes more V-cycles than the Poisson equation, and the
+number increases as the material becomes incompressible. V-cycles converge well for a
+Poisson's ratio up to about 0.4, but are slow above 0.45.
+
+## Extended precision
+The program [**qd_test**](qd_test.cc) uses the **dd_real** and **qd_real** data types
+from the [QD library](https://www.davidhbailey.com/dhbsoftware/) [8], which have
+approximately 32 and 64 digits of precision. It is only built if the **qd_lflags**
+variable is set in the [configuration
+file](../README.md#compiling-the-examples-and-tests).
+
+The program solves the Poisson equation on a sequence of grids, and uses [Richardson
+extrapolation](https://en.wikipedia.org/wiki/Richardson_extrapolation) to improve the
+accuracy of the solution at the center of the domain. It prints how much each value
+differs from the most accurate one:
+```
+         Error without  Error with extrapolation
+  Grid   extrapolation  double    dd_real   qd_real
+  4^2  2.5e-03        2.5e-03   2.5e-03   2.5e-03
+  6^2  1.1e-03        1.7e-05   1.7e-05   1.7e-05
+  8^2  6.3e-04        3.0e-07   3.0e-07   3.0e-07
+ 12^2  2.8e-04        9.3e-09   9.3e-09   9.3e-09
+ 16^2  1.6e-04        4.2e-10   4.2e-10   4.2e-10
+ 24^2  6.9e-05        3.8e-12   3.8e-12   3.8e-12
+ 32^2  3.9e-05        1.2e-14   1.2e-14   1.2e-14
+ 48^2  1.7e-05        5.0e-16   6.6e-18   6.6e-18
+ 64^2  9.8e-06        1.4e-15   2.0e-20   2.0e-20
+ 96^2  4.3e-06        1.1e-15   4.6e-23   4.6e-23
+128^2  2.4e-06        1.1e-15   2.3e-26   2.3e-26
+192^2  1.1e-06        7.5e-16   6.0e-29   6.0e-29
+256^2  6.1e-07        1.2e-15   1.0e-31   2.6e-32
+384^2  2.7e-07        1.9e-15   1.5e-31   3.6e-36
+```
+Without extrapolation, the error is caused by the grid spacing, and using more digits
+would not help. With extrapolation, the errors for **double** and **dd_real** stop
+decreasing once they reach the precision of the data type.
+
+The compiler option **-ffast-math** should not be used with the QD library, since its
+algorithms rely on the exact rounding of each operation.
+
 ## Bibliography
 1. Mark Sussman, Ann S. Almgren, John B. Bell, Phillip Colella, Louis H.
    Howell, and Michael L. Welcome, *An adaptive level set approach for
@@ -203,3 +301,17 @@ medium*, Phys. Rev. Lett. **125**, 158002 (2020).
 Copper Mountain Conference on Multigrid Methods, Copper Mountain, CO, April 4–9,
 1993. [NASA Technical Reports Server
 19940017009](https://ntrs.nasa.gov/search.jsp?R=19940017009)
+
+6. Chris H. Rycroft, Yi Sui, and Eran Bouchbinder, *An Eulerian projection
+   method for quasi-static elastoplasticity*, J. Comput. Phys. **300**,
+   136–166 (2015).
+   [doi:10.1016/j.jcp.2015.06.046](https://doi.org/10.1016/j.jcp.2015.06.046)
+
+7. J. D. Eshelby, *The determination of the elastic field of an ellipsoidal
+   inclusion, and related problems*, Proc. R. Soc. Lond. A **241**, 376–396
+   (1957). [doi:10.1098/rspa.1957.0133](https://doi.org/10.1098/rspa.1957.0133)
+
+8. Yozo Hida, Xiaoye S. Li, and David H. Bailey, *Algorithms for quad-double
+   precision floating point arithmetic*, in Proceedings of the 15th IEEE Symposium
+   on Computer Arithmetic, 155–162 (2001).
+   [doi:10.1109/ARITH.2001.930115](https://doi.org/10.1109/ARITH.2001.930115)
