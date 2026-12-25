@@ -864,6 +864,7 @@ class tgmg : public tgmg_base<S,V,M> {
             tgmg_redirect<W,V>::apply(*this,q,in,out,cyc_down,cyc_up,hcyc_bottom,symmetric);
         }
         void fmg_pre(int cyc_down=1,int cyc_up=1,int hcyc_bottom=10,bool symmetric=false);
+        double relative_residual();
         bool check_symmetric();
         bool check_consistent();
     private:

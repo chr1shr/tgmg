@@ -347,6 +347,41 @@ void test_passes(L &g,tgmg_level<double,double> &h,dmat &D,dmat &T,P &p,int l) {
     }
 }
 
+/** Tests the relative residual on the top level against a calculation with the
+ * dense matrix, including when the source term is zero.
+ * \param[in] mg the multigrid solver.
+ * \param[in] D the dense matrix.
+ * \param[in] p the problem class, used in messages. */
+template<class T,class P>
+void test_relative_residual(T &mg,dmat &D,P &p) {
+    const int mn=mg.mn;
+    const dvec z0(mg.z,mg.z+mn),b0(mg.b,mg.b+mn);
+    double rs=0,bs=0;
+    int i,j;
+    for(i=0;i<mn;i++) {
+        double r=b0[i];
+        for(j=0;j<mn;j++) r-=D[i][j]*z0[j];
+        rs+=r*r;bs+=b0[i]*b0[i];
+    }
+    const double e=sqrt(rs/bs);
+    check("relative_residual",fabs(mg.relative_residual()-e)/(1+e),p,-1);
+
+    // With a zero source term, the result is infinite, unless the solution is
+    // also zero
+    for(i=0;i<mn;i++) mg.b[i]=0;
+    const double inf=std::numeric_limits<double>::infinity();
+    bool nonzero=false;
+    for(i=0;i<mn;i++) {
+        double s=0;
+        for(j=0;j<mn;j++) s+=D[i][j]*z0[j];
+        if(s!=0) nonzero=true;
+    }
+    check("relative_residual with b zero",!nonzero||mg.relative_residual()==inf?0:1,p,-1);
+    for(i=0;i<mn;i++) mg.z[i]=0;
+    check("relative_residual with b and z zero",mg.relative_residual()==0?0:1,p,-1);
+    for(i=0;i<mn;i++) {mg.z[i]=z0[i];mg.b[i]=b0[i];}
+}
+
 /** Sets the number of threads to use for all of the operations on all of the
  * levels, up to the maximum on each. Small grids would not otherwise test the
  * threading, since the library would choose one thread for them. */
@@ -382,6 +417,7 @@ void test_threads(int m,int n,bool x_prd,bool y_prd) {
         }
         dvec u(p.z,p.z+p.mn);
         u.push_back(mg.mds());
+        u.push_back(mg.relative_residual());
         if(nt==1) ref=u;
         else check("exact agreement between numbers of threads",u==ref?0:1,p,-1);
     }
@@ -400,6 +436,7 @@ void test_class(int m,int n,bool x_prd,bool y_prd,char gs_mode) {
 
     dmat D=dense(p,m,n,x_prd,y_prd);
     test_smoothers(mg,D,p,-1);
+    test_relative_residual(mg,D,p);
     axis ax(m,x_prd),ay(n,y_prd);
     for(int l=0;l<mg.ml;l++) {
         tgmg_level<double,double> &h=*mg.mg[l];
@@ -608,6 +645,13 @@ void all_cycles(tgmg<P,V,M> &mg) {
     mg.fmg_pre();
 }
 
+/** Finds the sum of squares of the source term on a grid. */
+double source_sq(matrix_prob &p) {
+    double s=0;
+    for(int ij=0;ij<p.mn;ij++) s+=p.b[ij]*p.b[ij];
+    return s;
+}
+
 /** Tests using custom data types, by solving two different problems at the same
  * time, and comparing with solving each one separately. */
 void test_custom_types(int m,int n,bool x_prd,bool y_prd,char gs_mode) {
@@ -630,6 +674,15 @@ void test_custom_types(int m,int n,bool x_prd,bool y_prd,char gs_mode) {
     for(k=0;k<2;k++) {
         if(k==0) {tgmg<min_matrix> mg(p,p.b,p.z);all_cycles(mg);}
         else {tgmg<min_prob,min_vec,min_mat> mg(pp,p.b,p.z);all_cycles(mg);}
+        // The sums of squares of the two problems should add together
+        const double s1=source_sq(p1),s2=source_sq(p2),
+                     r1=mg1.relative_residual(),r2=mg2.relative_residual(),
+                     r=sqrt((r1*r1*s1+r2*r2*s2)/(s1+s2));
+        double rr;
+        if(k==0) {tgmg<min_matrix> mg(p,p.b,p.z);rr=mg.relative_residual();}
+        else {tgmg<min_prob,min_vec,min_mat> mg(pp,p.b,p.z);rr=mg.relative_residual();}
+        check("relative_residual with custom data types",fabs(rr-r)/(1+r),p1,-1);
+
         double e=0;
         for(ij=0;ij<p.mn;ij++) {
             const double d=fabs(p.z[ij].x-p1.z[ij])+fabs(p.z[ij].y-p2.z[ij]);

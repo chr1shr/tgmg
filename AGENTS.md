@@ -107,7 +107,8 @@ The conventions are:
   date. It is not needed if only the source term changes.
 - **Reading the residual as a norm.** The printed residual, **acc**, and **l2_error()** are
   all the mean *square* residual. The digits per iteration are for its square root, so if k
-  V-cycles reduce it from r to s, they are log<sub>10</sub>(r/s)/(2k).
+  V-cycles reduce it from r to s, they are log<sub>10</sub>(r/s)/(2k). To get the norm of
+  b-Az relative to b, call **relative_residual()**.
 - **Setting acc too small.** If it is below the rounding error, the solver does 4,000
   V-cycles before stopping. By default, **setup()** chooses a value that assumes the solution
   has a typical size of about one. If not, [set **acc**](README.md#when-to-stop).

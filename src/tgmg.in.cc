@@ -59,6 +59,33 @@ void tgmg<S,V,M>::print_hierarchy() {
                             direct->N,direct->nnull);
 }
 
+/** Calculates the relative residual of the current solution, which is the root
+ * mean square of b-Az divided by the root mean square of b. If the problem class
+ * is a tgmg_copy, then this is for the copy of the matrix, and setup() must be
+ * called first.
+ * \return The relative residual. If b is zero, then this is zero if the residual
+ * is also zero, and infinity otherwise. */
+template<class S,class V,class M>
+double tgmg<S,V,M>::relative_residual() {
+
+    // Find the sum of squares of the source term, adding up the rows in order so
+    // that it does not depend on the number of threads
+    double *cr=new double[n],bs=0;
+#pragma omp parallel for num_threads(nthr_r)
+    for(int j=0;j<n;j++) {
+        double cl=0;
+        for(int i=0,ij=j*m;i<m;i++,ij++) cl+=mod_sq(b[ij]);
+        cr[j]=cl;
+    }
+    for(int j=0;j<n;j++) bs+=cr[j];
+    delete [] cr;
+
+    // Take the ratio of the sums, since the number of grid points cancels
+    const double rs=this->mds();
+    if(bs==0) return rs==0?0:std::numeric_limits<double>::infinity();
+    return sqrt(rs/bs);
+}
+
 /** Calculates the sum of squares of residuals. Each row is summed by one
  * thread and the rows are then added in order, so that the result does not
  * depend on the number of threads or the order in which they finish, as it

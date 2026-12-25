@@ -309,7 +309,11 @@ square of this value. The error in the solution can still be small when this lim
 reached.
 
 To have more control, call **v_cycle()** to apply a single V-cycle, and **l2_error()** to
-calculate the mean square residual.
+calculate the mean square residual. The **relative_residual()** function returns the root
+mean square of b-Az divided by the root mean square of b, which does not depend on how the
+linear system is scaled. If b is zero, then it returns zero if the residual is also zero,
+and infinity otherwise. Each call to **l2_error()** or **relative_residual()** goes through
+the whole grid, so do not call them more often than needed.
 
 ### Data types
 The base classes and **tgmg_matrix** use **double** by default. Other data types
@@ -375,7 +379,10 @@ the array that **z** points to, set this pointer to the array to be multiplied f
 
 Iterative methods often update the residual instead of calculating it from the solution.
 The updated residual can keep decreasing after the true one has reached the [limit from
-rounding error](#when-to-stop), so calculate b-Az at the end to check the accuracy.
+rounding error](#when-to-stop), so calculate b-Az at the end to check the accuracy. If the
+solver uses the original matrix, then this can be done with **relative_residual()**, which
+uses the arrays that the solver was created with. If it uses a single-precision copy, as
+described next, then the function gives the residual for the copy.
 
 The preconditioner does not have to be exact, and so it can use a single-precision
 copy of the matrix without affecting the accuracy of the solution. This is done with
