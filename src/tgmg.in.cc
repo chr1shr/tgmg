@@ -281,8 +281,8 @@ template<bool zero>
 void tgmg_base<S,V,M>::sweep(tgmg_level<V,M> *h,bool down) {
 
     // With periodicity in y and an odd number of rows, the first and last rows
-    // are both even and are neighbors across the periodic boundary, so the last
-    // row is done on its own once the others are complete
+    // are both even and are neighbors across the periodic boundary. The first
+    // thread therefore does the last row, straight after it does the first one.
     const bool wrap=y_prd&&(n&1);
     const int ne=wrap?n-1:n,mr=cy.mr;
 #pragma omp parallel num_threads(nthr_smooth)
@@ -316,11 +316,7 @@ void tgmg_base<S,V,M>::sweep(tgmg_level<V,M> *h,bool down) {
         }
 #pragma omp barrier
         if(some) gs_pair_res<zero>(js,ne,down?wf:NULL);
-        if(wrap) {
-#pragma omp barrier
-#pragma omp single
-            gs_edge_row<zero?tgmg_zero_even:tgmg_forward>(n-1);
-        }
+        if(wrap&&t==0) gs_edge_row<zero?tgmg_zero_even:tgmg_forward>(n-1);
 
         // Do the restriction for the rows that were left over
         if(down) {
