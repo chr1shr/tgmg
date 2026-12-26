@@ -705,6 +705,8 @@ class tgmg : public tgmg_base<S,V,M> {
         /** The solver to use on the coarsest grid, or a null pointer to use
          * smoothing sweeps. */
         tgmg_direct<V,M> *direct;
+        /** Whether to use W-cycles instead of V-cycles. */
+        bool w_cycle;
         /** The verbosity level for status messages. */
         int verbose;
         /** The convergence rate of the previous solve, measured as the number of
@@ -740,6 +742,13 @@ class tgmg : public tgmg_base<S,V,M> {
         }
         void calculate_rat();
         void use_direct_solver(int max_points=tgmg_direct_points);
+        /** Chooses whether to use W-cycles instead of V-cycles. This affects all
+         * of the functions that apply V-cycles, including those that solve the
+         * linear system, and the precondition function. A W-cycle visits the
+         * coarse grids more often, so that the linear systems on them are solved
+         * more accurately.
+         * \param[in] w whether to use W-cycles. */
+        inline void use_w_cycle(bool w=true) {w_cycle=w;}
         void tune_threads(double res_factor=tgmg_default_resource_factor);
         void thread_speed_test(int l,int type,int &nthr,double lam);
         bool solve(int type,int per_loop,int max_loops,double omega=1,int cyc_down=1,int cyc_up=1,int hcyc_bottom=10);
@@ -875,6 +884,7 @@ class tgmg : public tgmg_base<S,V,M> {
         void direct_solve();
         template<bool zero> void v_cycle_top(int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric);
         void v_cycle_internal(int level,bool zero,int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric);
+        void w_cycle_internal(int level,bool zero,int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric);
         void set_threads(int l,int type,int nthr);
         void do_thread_trial(int l,int type);
         inline double iters_and_error(int type,int iters,double omega,int cyc_down,int cyc_up,int hcyc_bottom) {

@@ -10,7 +10,7 @@
  * \param[in] z_ a pointer to the solution array. */
 template<class S,class V,class M>
 tgmg<S,V,M>::tgmg(S &q_,V* b_,V* z_) : tgmg_base<S,V,M>(q_,tgmg_coarsen(q_.m,q_.x_prd),tgmg_coarsen(q_.n,q_.y_prd),q_.gs_mode,b_,z_), ml(0),
-    ml_total(0), direct(NULL), verbose(1), conv_rate(std::numeric_limits<double>::max()), next_tune_time(-1.) {
+    ml_total(0), direct(NULL), w_cycle(false), verbose(1), conv_rate(std::numeric_limits<double>::max()), next_tune_time(-1.) {
     int am=sm,an=sn;
     const tgmg_coarsen *ux=&this->cx,*uy=&this->cy;
     V* y=z_;
@@ -662,6 +662,10 @@ void tgmg<S,V,M>::v_cycle_top(int cyc_down,int cyc_up,int hcyc_bottom,bool symme
 template<class S,class V,class M>
 void tgmg<S,V,M>::v_cycle_internal(int level,bool zero,int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric) {
     int i;
+    if(w_cycle) {
+        w_cycle_internal(level,zero,cyc_down,cyc_up,hcyc_bottom,symmetric);
+        return;
+    }
 
     // Propagate the solution down the hierarchy, smoothing at each step
     for(i=level;i<ml-1;i++) {
@@ -674,6 +678,25 @@ void tgmg<S,V,M>::v_cycle_internal(int level,bool zero,int cyc_down,int cyc_up,i
 
     // Propagate the solution up the hierarchy, smoothing at each step
     for(i=ml-1;i>level;i--) mg[i-1]->up_pass(mg[i],cyc_up,symmetric);
+}
+
+/** Performs a partial W-cycle from a given level in the hierarchy. On each level it
+ * does two cycles, each of which calls this function for the next level. The bottom
+ * level is only solved once each time, since this is either exact or uses many sweeps.
+ * \param[in] (level,zero,cyc_down,cyc_up,hcyc_bottom,symmetric)
+ *            the parameters, which are the same as for v_cycle_internal. */
+template<class S,class V,class M>
+void tgmg<S,V,M>::w_cycle_internal(int level,bool zero,int cyc_down,int cyc_up,int hcyc_bottom,bool symmetric) {
+    if(level==ml-1) {
+        bottom_solve(hcyc_bottom,symmetric);
+        return;
+    }
+    for(int k=0;k<2;k++) {
+        if(zero&&k==0) mg[level]->template down_pass<true>(cyc_down);
+        else mg[level]->template down_pass<false>(cyc_down);
+        w_cycle_internal(level+1,true,cyc_down,cyc_up,hcyc_bottom,symmetric);
+        mg[level]->up_pass(mg[level+1],cyc_up,symmetric);
+    }
 }
 
 /** Solves the linear system on the bottom level of the grid hierarchy, either

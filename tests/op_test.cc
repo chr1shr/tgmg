@@ -394,6 +394,65 @@ void set_threads(tgmg<P,V,M> &mg,int nt) {
     }
 }
 
+/** Carries out sweeps, and then restricts the residuals to the child level. */
+template<class T>
+void simple_down(T &g,int cyc) {
+    for(int k=0;k<cyc;k++) g.gauss_seidel();
+    g.apply_r();
+}
+
+/** Interpolates from the child level, and then carries out sweeps. */
+template<class T,class H>
+void simple_up(T &g,H &h,int cyc,bool symmetric) {
+    h.apply_t();
+    for(int k=0;k<cyc;k++) if(symmetric) g.gauss_seidel_reverse();else g.gauss_seidel();
+}
+
+/** Carries out part of a V-cycle or a W-cycle from a given level, using the simplest
+ * operations.
+ * \param[in] visits the number of times to repeat the cycle on each level, apart from the
+ *                   coarsest one. */
+template<class P>
+void simple_cycle(tgmg<P,double,double> &mg,int l,int visits,int cyc,int hbot,bool symmetric) {
+    tgmg_level<double,double> &g=*mg.mg[l];
+    g.clear_z();
+    if(l==mg.ml-1) {
+        for(int k=0;k<hbot;k++) g.gauss_seidel();
+        for(int k=0;k<hbot;k++) if(symmetric) g.gauss_seidel_reverse();else g.gauss_seidel();
+    } else for(int v=0;v<visits;v++) {
+        simple_down(g,cyc);
+        simple_cycle(mg,l+1,visits,cyc,hbot,symmetric);
+        simple_up(g,*mg.mg[l+1],cyc,symmetric);
+    }
+}
+
+/** Tests the V-cycles and W-cycles, by comparing them to the same steps using the
+ * simplest operations. This uses one thread, since the W-cycles on small grids would be
+ * slow with more, and test_threads checks that the number does not matter. */
+template<class P>
+void test_cycles(tgmg<P,double,double> &mg,P &p) {
+    if(mg.ml==0) return;
+    set_threads(mg,1);
+    int ij;
+    dvec z0(p.mn);
+    for(ij=0;ij<p.mn;ij++) {z0[ij]=rnd();mg.b[ij]=rnd();}
+    for(int type=0;type<8;type++) {
+        const bool w=type&1,symmetric=type&2;
+        const int cyc=type&4?2:1;
+        for(ij=0;ij<p.mn;ij++) mg.z[ij]=z0[ij];
+        simple_down(mg,cyc);
+        simple_cycle(mg,0,w?2:1,cyc,2,symmetric);
+        simple_up(mg,*mg.mg[0],cyc,symmetric);
+        const dvec ref(mg.z,mg.z+p.mn);
+        for(ij=0;ij<p.mn;ij++) mg.z[ij]=z0[ij];
+        mg.use_w_cycle(w);
+        mg.v_cycle(cyc,cyc,2,symmetric);
+        const dvec u(mg.z,mg.z+p.mn);
+        check(w?"W-cycle":"V-cycle",diff(u,&ref[0]),p,-1);
+    }
+    mg.use_w_cycle(false);
+}
+
 /** Tests that the results are exactly the same for any number of threads. */
 template<class P>
 void test_threads(int m,int n,bool x_prd,bool y_prd) {
@@ -407,8 +466,12 @@ void test_threads(int m,int n,bool x_prd,bool y_prd) {
     // Each thread works on at least eight rows. Test one more thread than can be
     // used, so that it is left without any rows.
     const int nm=std::min(mg.nthr_max,n/8+1);
-    for(int type=0;type<4;type++) for(int nt=1;nt<=nm;nt++) {
+    for(int type=0;type<5;type++) for(int nt=1;nt<=nm;nt++) {
+
+        // The W-cycles are slower, so only use some numbers of threads
+        if(type==4&&nt>2&&nt<nm) continue;
         set_threads(mg,nt);
+        mg.use_w_cycle(type==4);
         mg.calculate_rat();
         for(ij=0;ij<p.mn;ij++) p.z[ij]=z0[ij];
         for(k=0;k<2;k++) {
@@ -476,6 +539,7 @@ void test_class(int m,int n,bool x_prd,bool y_prd,char gs_mode) {
         test_smoothers(h,E,p,l);
         D=E;
     }
+    test_cycles(mg,p);
     check("stencil requests",p.bad,p,-1);
 }
 
@@ -643,6 +707,8 @@ void all_cycles(tgmg<P,V,M> &mg) {
     mg.v_cycle();
     mg.v_cycle(1,1,20,true);
     mg.fmg_pre();
+    mg.use_w_cycle();
+    mg.v_cycle();
 }
 
 /** Finds the sum of squares of the source term on a grid. */
