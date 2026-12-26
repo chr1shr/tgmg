@@ -8,7 +8,8 @@
 // use of the extra digits. However, for a smooth solution the error is a series of
 // h^2, h^4, h^6, and so on. By solving on a sequence of grids, Richardson
 // extrapolation can remove these terms one at a time. The accuracy is then limited by
-// the precision of the numbers.
+// the precision of the numbers. The results are compared to a series for the exact
+// solution.
 
 #include <cmath>
 #include <cstdio>
@@ -99,14 +100,42 @@ void extrapolate(const std::vector<int> &g,std::vector<V> &sol,std::vector<V> &e
     }
 }
 
+/** Calculates the exact solution at the center of the square. Expanding the exponential
+ * as a power series gives terms sin(pi*x)*cos(pi*x)^k*sin(pi*y)*cos(pi*y)^k/k!. The part
+ * that depends on x is a sum of s[p]*sin(p*pi*x), and similarly for y. For the source
+ * term sin(p*pi*x)*sin(q*pi*y), the solution is the same function divided by
+ * pi^2*(p^2+q^2).
+ * \return The solution at the center. */
+qd_real exact() {
+
+    // This many terms are enough for the precision of the qd_real data type
+    const int kmax=60;
+    std::vector<qd_real> s(kmax+3,qd_real(0.)),t;
+    qd_real u=0.,fac=1.;
+    s[1]=1.;
+    for(int k=0;k<kmax;k++) {
+
+        // Only the odd values of p and q contribute at the center, where the sine
+        // functions are either 1 or -1
+        for(int p=1;p<=k+1;p+=2) for(int q=1;q<=k+1;q+=2) {
+            const qd_real v=s[p]*s[q]/(fac*double(p*p+q*q));
+            if((p/2+q/2)%2==0) u+=v;else u-=v;
+        }
+
+        // Multiply by cos(pi*x)/(k+1) to get the next term
+        t=s;
+        for(int p=1;p<=k+2;p++) s[p]=0.5*(t[p-1]+t[p+1]);
+        fac*=k+1.;
+    }
+    return u/(qd_real::_pi*qd_real::_pi);
+}
+
 int main() {
 
-    // Use grids with 4, 6, 8, 12, 16, 24, ..., 512 cells in each direction
-    std::vector<int> g(1,4);
-    for(int k=4;k<512;k*=2) {
-        g.push_back(k+k/2);
-        g.push_back(2*k);
-    }
+    // Use grids with 8, 10, 12, 14, 16, 20, 24, 28, ..., 512 cells in each direction
+    std::vector<int> g;
+    for(int k=8;k<512;k*=2) for(int l=4;l<8;l++) g.push_back(k*l/4);
+    g.push_back(512);
     const int l=g.size();
 
     // Solve using each data type
@@ -117,17 +146,20 @@ int main() {
     extrapolate(g,v,ve);
     extrapolate(g,w,we);
 
-    // Print the differences from the most accurate value
-    const qd_real &ex=we[l-1];
+    // Print the differences from the exact solution
+    const qd_real ex=exact();
     puts("         Error without  Error with extrapolation\n"
          "  Grid   extrapolation  double    dd_real   qd_real");
-    for(int k=0;k<l-1;k++)
+    for(int k=0;k<l;k++)
         printf("%3d^2  %-15.1e%-10.1e%-10.1e%.1e\n",g[k],fabs(to_double(w[k]-ex)),
                fabs(to_double(ue[k]-ex)),fabs(to_double(ve[k]-ex)),
                fabs(to_double(we[k]-ex)));
 
-    // Print the solution, using the digits that the extrapolation has converged to
-    char buf[64];
-    ex.write(buf,64,34);
-    printf("\nSolution at the center:\n%s\n",buf);
+    // Print the best result from each data type, and the exact solution
+    char buf[80];
+    puts("\nSolution at the center:");
+    printf("double   %.16e\n",ue[l-1]);
+    ve[l-1].write(buf,80,32);printf("dd_real  %s\n",buf);
+    we[l-1].write(buf,80,64);printf("qd_real  %s\n",buf);
+    ex.write(buf,80,64);printf("exact    %s\n",buf);
 }

@@ -87,8 +87,11 @@ The conventions are:
   second is the column (l: i-1, c: i, r: i+1). So **a_dc** is the neighbor below.
 - An entry that refers to a point outside a non-periodic grid is ignored. This means that
   the solution is zero there. For any other boundary condition, follow the
-  [instructions](README.md#boundary-conditions), including how to scale the equations at the
-  edge. A poor scaling gives the correct solution, but can double the number of V-cycles.
+  [example](examples/README.md#boundary-conditions), including how to scale the equations at
+  the edge. A poor scaling does not change the solution, but the V-cycles can be several
+  times less effective. If the grid includes points with known values, then using identity
+  rows for them makes the V-cycles diverge, unless the matrix entries for their neighbors
+  are of size one, or the known values are moved to the source term.
 - The matrix and the source term must have the same sign and scaling. Decide between
   &nabla;&sup2;u and -&nabla;&sup2;u, and whether to multiply by the square of the grid
   spacing, and use the same choice for both.
@@ -137,7 +140,11 @@ The conventions are:
 Poisson problems gain about one digit per V-cycle. If a problem is much slower:
 
 - Check the problem class first, using **check_consistent()** and a small grid.
-- Check the [scaling of the equations](README.md#boundary-conditions) at the boundary.
+- Check the [scaling of the equations](examples/README.md#boundary-conditions) at the
+  boundary.
+- If single precision is used anywhere, try double precision.
+- If the coefficients vary by a factor of between 3 and 30, try **solve_full_multigrid()** in
+  place of **solve_v_cycle()**. It takes the same arguments.
 - If the coefficients vary by large factors, use a V-cycle as a
   [preconditioner](README.md#using-a-v-cycle-as-a-preconditioner) for the conjugate
   gradient method. The matrix must be symmetric. If it is not, use Bi-CGSTAB. Check the
@@ -155,6 +162,12 @@ Poisson problems gain about one digit per V-cycle. If a problem is much slower:
 - Set OMP_NUM_THREADS to the number of physical cores, or fewer if other programs are running.
 - Keep one **tgmg** object and reuse it, since the first call to **setup()** measures the
   speed of each operation to choose the number of threads.
+- If many similar problems are solved, such as at each step of a simulation, then start from
+  the previous solution, and [predict the number of
+  V-cycles](README.md#predicting-the-number-of-v-cycles) by passing a **tgmg_predict** object
+  to **solve_v_cycle()**. Keep a separate one for each type of linear system.
+- Do not use **solve_jacobi()**, **solve_gauss_seidel()**, or **solve_sor()**, which are only
+  for testing and [comparison](examples/README.md#simpler-iterative-methods).
 - Any [grid size](examples/README.md#grid-sizes) works. If there is a choice, use a
   multiple of 16 in a periodic direction, and one more than this in one that is not, or one
   less if the boundary points are not part of the grid. Powers of two are not any better.
