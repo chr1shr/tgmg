@@ -350,11 +350,24 @@ stored in single precision, by giving the data types to the **tgmg** class:
 ```C++
     tgmg<poisson,double,float> mg(p,p.b,p.z);
 ```
-This does not reduce the accuracy of the solution, because the coarse grids only
-provide corrections, and the residual on the original grid is still calculated in
-double precision. For the **poisson_fd** class on a 4097 &times; 4097 grid, V-cycles
-were 1.2 to 1.3 times as fast on the computers that were tested. There is little
-difference on small grids.
+The coarse grids only provide corrections, and the residual on the original grid is still
+calculated in double precision, so this does not change the solution that the V-cycles
+converge to. For the **poisson_fd** class on a 4097 &times; 4097 grid, each V-cycle was
+about 1.2 times as fast on the computers that were tested. There is little difference on
+small grids.
+
+However, the V-cycles can converge slowly or diverge if the problem is too large or too
+difficult for single precision. The smallest eigenvalues of the matrix, relative to its
+entries, are proportional to one over the number of grid points, and the coarse grids cannot
+represent these if they are similar to the rounding error. As a guide, use double
+precision if the number of grid points, multiplied by the ratio of the largest to the
+smallest coefficient, is more than about 10<sup>7</sup>. For example, for the Poisson
+equation the number of digits per V-cycle was unchanged on a 2049 &times; 2049 grid, but it
+fell from 1.0 to 0.8 on a 4097 &times; 4097 grid, and the V-cycles diverged on an
+8193 &times; 8193 grid. With a coefficient that was 1,000 times larger in some regions, and
+an [exact solution on the coarsest grid](#solving-exactly-on-the-coarsest-grid), they
+diverged on a 1025 &times; 1025 grid, but converged in double precision. The effect depends
+on how the matrix entries are rounded, and so it can be hidden if they are simple numbers.
 
 This is not the same as storing the original matrix in single precision, such as
 with **tgmg_matrix&lt;double,float&gt;**. That changes the linear system that is
@@ -405,11 +418,13 @@ This is not available for **std::complex**, since C++ does not define the produc
 single- and double-precision complex numbers.
 
 This is worthwhile if the matrix entries are stored in memory, or are expensive to
-compute. It has little effect on the number of iterations: the largest change in the
-problems that were tested was from 175 to 186. For a **tgmg_matrix** with nine entries
-per row on a 2049 &times; 2049 grid, the V-cycles were about 1.4 times as fast as when
-using it directly, and with two by two blocks they were about 1.7 times as fast. There
-is less benefit on small grids. For the simple entries in the **poisson_fd** class there
+compute. If the problem is within the
+[limit](#using-single-precision-for-the-coarse-grids) for single precision, then it has
+little effect on the number of iterations: the largest change in the problems that were
+tested was from 175 to 186. For a **tgmg_matrix** with nine entries per row on a
+2049 &times; 2049 grid, the V-cycles were about 1.4 times as fast as when using it
+directly, and with two by two blocks they were about 1.7 times as fast. There is less
+benefit on small grids. For the simple entries in the **poisson_fd** class there
 was little difference in speed, and so it is better to use the original problem class,
 which needs less memory. The program
 [**mpcg_test**](examples/README.md#preconditioned-conjugate-gradient-method) is an

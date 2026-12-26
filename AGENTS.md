@@ -118,8 +118,13 @@ The conventions are:
   coarse grid each have a copy. To apply a V-cycle to other arrays, use
   [**precondition()**](README.md#using-a-v-cycle-as-a-preconditioner).
 - **Storing the original matrix in single precision.** This limits the accuracy, and is only
-  safe for a preconditioner, using **tgmg_copy**. Using single precision [for the coarse
-  grids](README.md#using-single-precision-for-the-coarse-grids) is always safe.
+  safe for a preconditioner, using **tgmg_copy**.
+- **Using single precision on the coarse grids for a large or difficult problem.** This is
+  [an option](README.md#using-single-precision-for-the-coarse-grids) that makes V-cycles
+  slightly faster on large grids. The V-cycles can converge slowly or diverge if the number of
+  grid points, multiplied by the ratio of the largest to the smallest coefficient, is more
+  than about 10<sup>7</sup>. The same limit applies to **tgmg_copy**. If in doubt, use double
+  precision.
 - **Using old object files.** The code is in the headers, so use the **-MMD** compiler flag.
 - **Undefined symbols when linking.** Files that only include **tgmg.hh** need another file
   that includes **tgmg.cc** and explicitly instantiates the templates. See the end of
