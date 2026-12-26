@@ -6,7 +6,7 @@ include ../config.mk
 lib=src/tgmg.cc
 iflags=-Isrc
 examples=$(addprefix bin/,pfd_test pfd_time pfem_test pfem_sym vpfem_test \
-	 mat_test mpcg_test helm_test multi_test elas_test)
+	 mat_test mpcg_test helm_test multi_test elas_test size_test)
 tests=bin/op_test bin/debug_test
 
 # The direct solver needs LAPACK. If the linking flags for LAPACK are blank, then
@@ -30,8 +30,8 @@ $(lib): src/tgmg.in.cc src/tgmg_compile.pl
 	perl src/tgmg_compile.pl
 
 # The problem classes that each example uses
-bin/pfd_test bin/pfd_time: examples/poisson_fd.o
-bin/pfem_test: examples/poisson_fem.o
+bin/pfd_test bin/pfd_time bin/size_test: examples/poisson_fd.o
+bin/pfem_test bin/size_test: examples/poisson_fem.o
 bin/pfem_sym bin/vpfem_test: examples/vpoiss_fem.o
 bin/mpcg_test: examples/conj_grad.o examples/mpcg_fem.o examples/vpoiss_fem.o
 bin/helm_test: examples/helmholtz.o

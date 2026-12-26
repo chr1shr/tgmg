@@ -150,9 +150,9 @@ Poisson problems gain about one digit per V-cycle. If a problem is much slower:
 - Set OMP_NUM_THREADS to the number of physical cores, or fewer if other programs are running.
 - Keep one **tgmg** object and reuse it, since the first call to **setup()** measures the
   speed of each operation to choose the number of threads.
-- Any grid size works. The most natural choices are 2<sup>k</sup> points in a periodic
-  direction, and 2<sup>k</sup>+1 points in one that is not, or 2<sup>k</sup>-1 if the
-  boundary points are not part of the grid.
+- Any [grid size](examples/README.md#grid-sizes) works. If there is a choice, use a
+  multiple of 16 in a periodic direction, and one more than this in one that is not, or one
+  less if the boundary points are not part of the grid. Powers of two are not any better.
 
 ## Working on the library
 

@@ -9,6 +9,7 @@ the **bin** directory.
 |[**pfd_test**](#finite-difference-example)|Poisson equation, using finite differences|**poisson_fd**|
 |[**pfd_time**](#timing-test)|Timing test for the Poisson equation|**poisson_fd**|
 |[**pfem_test**](#finite-element-example)|Poisson equation, using finite elements|**poisson_fem**|
+|[**size_test**](#grid-sizes)|Poisson equation, on a range of grid sizes|**poisson_fd**, **poisson_fem**|
 |[**mat_test**](#filling-in-a-matrix)|Spatially varying coefficient, by filling in a matrix|**tgmg_matrix**|
 |[**vpfem_test**](#spatially-varying-coefficient)|Spatially varying coefficient, using a complete problem class|**vpoiss_fem**|
 |[**mpcg_test**](#preconditioned-conjugate-gradient-method)|Conjugate gradient method, using multigrid as a preconditioner|**vpoiss_fem**|
@@ -137,6 +138,37 @@ the code takes 18 ms per solution, with an average of six V-cycles per solve.
 The program [**pfem_test**](pfem_test.cc) demonstrates solving a Poisson
 equation using a finite-element discretization based on bilinear elements. It
 makes use of the [**poisson_fem**](poisson_fem.hh) problem class.
+
+## Grid sizes
+Many multigrid codes require grid sizes that are related to powers of two, but TGMG
+can use [any size](../README.md#grid-sizes-and-threads). The program
+[**size_test**](size_test.cc) shows this by solving the Poisson equation on square
+grids with a range of sizes. It uses the **poisson_fd** class with a fixed value on the
+boundary, and the **poisson_fem** class with either zero slope at the boundary, or
+periodic boundaries. It prints the average number of digits of convergence per
+V-cycle, for reducing the residual by a factor of 10<sup>8</sup>:
+```
+       Digits of convergence per V-cycle
+ Size  Fixed value  Zero slope  Periodic
+  128     1.025        1.176      1.179
+  129     1.027        1.177      1.158
+  130     1.024        1.175      1.152
+  131     1.030        1.171      1.150
+  132     1.033        1.155      1.165
+  133     1.034        1.173      1.110
+  134     1.037        1.084      1.106
+```
+The first and last sizes can be given as command line arguments. For all sizes from 128
+to 257, the ranges are 1.01 to 1.04 with a fixed value, 0.95 to 1.18 with zero slope, and
+1.08 to 1.19 with periodic boundaries. The slowest case is a size of 236 with zero slope,
+where the last cell is between 0.34 and 0.75 times as wide as the others on all of the
+coarser grids.
+
+There is usually no need to change the size of a problem. If there is a choice, then a
+good one is a multiple of 16 for periodic boundaries, or one more than this if the
+boundary points are part of the grid. The first few grids are then evenly spaced, and with
+the finite-element class these sizes all gain at least 1.14 digits per V-cycle, which is as
+good as the powers of two.
 
 ## Filling in a matrix
 The program [**mat_test**](mat_test.cc) solves the equation

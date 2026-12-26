@@ -429,7 +429,8 @@ using the positions of the grid points. A very narrow cell would slow down the
 convergence, and therefore if its width would be less than 0.3 times that of the
 others, it is merged into the neighboring cell. This threshold is set by
 **tgmg_merge_threshold** in **src/tgmg_config.hh**. With this approach, the number
-of V-cycles needed for a smooth problem is almost the same for all grid sizes.
+of V-cycles needed for a smooth problem is almost the same for all grid sizes. The
+[**size_test**](examples/README.md#grid-sizes) example compares a range of sizes.
 
 The **setup()** function measures the speed of each operation, to choose the
 number of threads to use on each grid. Once a grid is too small, it is no longer
