@@ -65,7 +65,7 @@ int main() {
     t_setup*=fac;t_solve*=fac;
     dc_setup=double(c_setup)*fac2;
     dc_solve=double(c_solve)*fac2;
-    int vc=tp.vcount;
+    const int vc=tp.vcount_extra();
     double vc_p_s=double(vc)/num_trials;
     printf("Source term setup:\n"
            "  Wall clock time : %.6g ms\n"

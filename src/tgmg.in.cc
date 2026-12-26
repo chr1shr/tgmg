@@ -561,7 +561,7 @@ bool tgmg<S,V,M>::solve(int type,int per_loop,int max_loops,double omega,int cyc
  * iterations, false otherwise. */
 template<class S,class V,class M>
 bool tgmg<S,V,M>::solve(int type,tgmg_predict &tp,double omega,int cyc_down,int cyc_up,int hcyc_bottom) {
-    int n=tp.lim/tp.mult;
+    int n=tp.lim/tp.mult,k=0;
 
     // Perform the predicted number of smoothing iterations
     double iacc=verbose>=2?l2_error():1,
@@ -576,7 +576,6 @@ bool tgmg<S,V,M>::solve(int type,tgmg_predict &tp,double omega,int cyc_down,int 
 
         // If not, then try more smoothing operations, testing the
         // accuracy after every triangular number of iterations
-        int k=0;
         do {
             tp.lim+=++k*tp.mult;
             if(tp.lim>tp.max_thresh) {
@@ -593,7 +592,7 @@ bool tgmg<S,V,M>::solve(int type,tgmg_predict &tp,double omega,int cyc_down,int 
     // steps
     status_message(n,iacc,acc);
     iters(type,tp.extra_iters,omega,cyc_down,cyc_up,hcyc_bottom);
-    tp.add_iters(n);
+    tp.add_iters(n,k+1);
     return !std::isnan(acc);
 }
 
